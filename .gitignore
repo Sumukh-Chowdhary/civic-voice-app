@@ -1,0 +1,22 @@
+# Secrets (NEVER commit)
+.env
+.env.local
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/
+
+# SQLite local DBs
+*.db
+*.sqlite3
+
+# Vue / Node
+frontend/node_modules/
+frontend/dist/
+
+# OS / Editor
+.DS_Store
+.vscode/

@@ -1,0 +1,35 @@
+services:
+  voice-service:
+    build: ./voice-service
+    ports:
+      - "5001:5001"
+    environment:
+      - VOICE_API_KEY=${VOICE_API_KEY:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    ports:
+      - "5000:5000"
+    environment:
+      - VOICE_SERVICE_URL=http://voice-service:5001
+      - SQLITE_DB_PATH=/data/civic.db
+    volumes:
+      - sqlite_data:/data
+    depends_on:
+      - voice-service
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:5000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  sqlite_data:
