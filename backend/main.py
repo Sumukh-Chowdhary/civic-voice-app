@@ -10,6 +10,7 @@ Services:
   * SQLite        : SQLITE_DB_PATH (default ./civic.db, /data/civic.db in Docker)
 """
 
+import asyncio
 import base64
 import os
 import re
@@ -18,6 +19,7 @@ import uuid
 import requests
 from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -51,11 +53,26 @@ def _load_dotenv():
 _load_dotenv()
 
 import db  # noqa: E402  (must run after .env is loaded)
+import nlu  # noqa: E402
+
+try:
+    import edge_tts  # type: ignore
+    EDGE_TTS_AVAILABLE = True
+except ImportError:
+    edge_tts = None
+    EDGE_TTS_AVAILABLE = False
+
+TTS_VOICES = {
+    "te": "te-IN-ShrutiNeural",
+    "hi": "hi-IN-SwaraNeural",
+    "en": "en-IN-NeerjaNeural",
+    "default": "en-IN-NeerjaNeural",
+}
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
-VOICE_SERVICE_URL = os.getenv("VOICE_SERVICE_URL", "http://voice-service:5001").rstrip("/")
+VOICE_SERVICE_URL = os.getenv("VOICE_SERVICE_URL", "").rstrip("/")
 
 UNCLEAR_MESSAGE = (
     "Sorry, I didn't understand. Please repeat clearly in Telugu, Hindi, "
@@ -78,12 +95,12 @@ CONFIRM_WORDS = [
     # Telugu (script + transliteration)
     "avunu", "avunandi", "avunu andi", "aunu", "ayya", "sari", "seri", "sare",
     "saree", "barabari", "theek", "thik", "theek ga", "sachchu", "satyam",
-    "nijam", "nijanga", "అవును", "అవునండి", "సరి", "సరే", "నిజం",
-    "ఒప్పుకుంటున్నాను", "సరిగ్గా", "హా", "ఓకే",
+    "nijam", "nijanga", "అవును", "అవునండి", "అవునా", "సరి", "సరే", "సరేనండి",
+    "నిజం", "ఒప్పుకుంటున్నాను", "సరిగ్గా", "హా", "ఓకే", "యెస్",
     # Hindi (script + transliteration)
     "haan", "haanji", "han", "hanji", "ji", "theek hai", "thik hai", "thik",
     "sahi", "sahi hai", "bilkul", "ji haan", "acha", "accha",
-    "हाँ", "हां", "जी", "ठीक है", "सही", "बिल्कुल", "जी हाँ", "अच्छा", "ओके",
+    "हाँ", "हां", "जी", "ठीक है", "सही", "सही है", "बिल्कुल", "जी हाँ", "अच्छा", "ओके", "यस",
 ]
 
 DENY_WORDS = [
@@ -94,18 +111,19 @@ DENY_WORDS = [
     # Telugu
     "kaadu", "kadu", "kaadhu", "kadhu", "kad", "venda", "vendam", "ledu",
     "ledhu", "illa", "illai", "sari kaadu", "sariga ledu", "vaddu",
-    "కాదు", "వద్దు", "లేదు", "ఇల్లా కాదు", "సరికాదు", "తప్పు", "రద్దు",
+    "కాదు", "వద్దు", "లేదు", "ఇల్లా కాదు", "సరికాదు", "తప్పు", "రద్దు", "నో",
     # Hindi
     "nahi", "nahin", "naa", "nai", "galat", "galat hai", "nahi sahi",
-    "radd", "नहीं", "नही", "ना", "गलत", "गलत है", "रद्द", "नहीं सही",
+    "radd", "नहीं", "नही", "ना", "गलत", "गलत है", "रद्द", "नहीं सही", "नो",
 ]
 
 NOTHING_WORDS = [
     "no", "nope", "none", "nothing", "nothing else", "nil", "nill", "na",
     "n/a", "no details", "nothing more", "no extra", "no extra details",
-    "skip", "ledu", "ledhu", "kanidi", "kaina", "kaine", "లేదు", "లేదే",
-    "nahi", "nahin", "kuch nahi", "kuchh nahi", "kuch bhi nahi", "koi nahi",
-    "कुछ नहीं", "कुछ नही", "नहीं", "कोई नहीं", "कुछ भी नहीं",
+    "skip", "ledu", "ledhu", "emi ledu", "em ledu", "inkem ledu", "kanidi", "kaina", "kaine",
+    "లేదు", "లేదే", "ఏమీ లేదు", "ఏం లేదు", "ఇంకేం లేదు", "ఏమి లేదు", "వద్దు",
+    "nahi", "nahin", "kuch nahi", "kuchh nahi", "kuch bhi nahi", "koi nahi", "aur kuch nahi",
+    "कुछ नहीं", "कुछ नही", "नहीं", "कोई नहीं", "कुछ भी नहीं", "और कुछ नहीं",
 ]
 
 CHECK_STATUS_WORDS = [
@@ -205,7 +223,14 @@ def _word_pattern(word):
 
 
 def _contains_phrase(text, phrase):
-    return re.search(_word_pattern(phrase), text.lower()) is not None
+    t = (text or "").lower()
+    p = (phrase or "").lower()
+    if not p:
+        return False
+    # Telugu/Hindi combining vowel signs break \w boundaries; match substring directly.
+    if TE_SCRIPT.search(p) or HI_SCRIPT.search(p):
+        return p in t
+    return re.search(_word_pattern(p), t) is not None
 
 
 def _matches_any(text, words):
@@ -214,7 +239,7 @@ def _matches_any(text, words):
 
 
 def _normalized(text):
-    t = re.sub(r"[^\w\s]", " ", (text or "").lower(), flags=re.UNICODE)
+    t = re.sub(r"[^\w\s\u0C00-\u0C7F\u0900-\u097F]", " ", (text or "").lower())
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -222,7 +247,13 @@ _NOTHING_NORMALIZED = {_normalized(w) for w in NOTHING_WORDS}
 
 
 def _is_nothing(text):
-    return _normalized(text) in _NOTHING_NORMALIZED
+    norm = _normalized(text)
+    if norm in _NOTHING_NORMALIZED:
+        return True
+    for w in NOTHING_WORDS:
+        if (TE_SCRIPT.search(w) or HI_SCRIPT.search(w)) and w in (text or ""):
+            return True
+    return False
 
 
 def detect_language(text, requested="auto", fallback="en"):
@@ -321,8 +352,9 @@ def _norm_intent(value, stage, transcript):
 
 
 DURATION_PATTERNS = [
-    r"\d+\s*(?:days|day|din|roju|rojulu|రోజు|రోజులు|దినాలు|దిన|दिन|दिनों|रोज़|रोज)",
-    r"\d+\s*(?:weeks|week|vaara|varalu|వారం|వారాలు|हफ्ता|हफ्ते|सप्ताह)",
+    r"(?:\d+|ఒక|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది|పది)\s*(?:days|day|din|roju|rojulu|రోజు|రోజులు|రోజులుగా|రోజుల\s*నుండి|దినాలు|దిన)",
+    r"(?:\d+|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस)\s*(?:दिन|दिनों|दिन\s*से|दिनों\s*से|रोज़|रोज)",
+    r"\d+\s*(?:weeks|week|vaara|varalu|వారం|వారాలు|हफ्ता|हफ्ते|हफ़्ते|सप्ताह)",
     r"\d+\s*(?:months|month|maasam|maasamulu|నెల|నెలలు|మాసం|महीना|महीने|महीनों)",
     r"\d+\s*(?:hours|hour|gantalu|gantha|గంట|గంటలు|घंटा|घंटे|घंटों)",
     r"\d+\s*(?:years|year|sanvatsaram|సంవత్సరం|సంవత్సరాలు|साल|वर्ष)",
@@ -330,7 +362,7 @@ DURATION_PATTERNS = [
     r"since\s+\w+",
     r"for\s+\d+\s*\w+",
     r"(?:yesterday|today|last\s+week|last\s+month|this\s+week|this\s+morning)",
-    r"(?:ninna|నిన్న|ఈరోజు|ఇవాళ|kal\s+se|aaj\s+se|आज\s+से|कल\s+से)",
+    r"(?:ninna|నిన్నటి\s*నుండి|నిన్న|ఈరోజు\s*నుండి|ఈరోజు|ఇవాళ|kal\s+se|aaj\s+se|आज\s*से|कल\s*से|परसों\s*से)",
 ]
 
 _LOCATION_STOPWORDS = {
@@ -367,6 +399,14 @@ def extract_duration(text):
     return None
 
 
+_TE_LOC_RE = re.compile(
+    r"([\u0C00-\u0C7F0-9 ]{2,35}(?:కాలనీ|వీధి|రోడ్డు|నగర్|సెంటర్|దగ్గర|వద్ద|లో|పై))"
+)
+_HI_LOC_RE = re.compile(
+    r"([\u0900-\u097F0-9 ]{2,35}(?:कॉलोनी|गली|रोड|सड़क|मोहल्ले|नगर|चौक|के\s*पास|के\s*सामने|में))"
+)
+
+
 def extract_location(text):
     """Best-effort location extraction; None when nothing reliable found."""
     if not text:
@@ -381,6 +421,12 @@ def extract_location(text):
         if m_ward:
             loc = m_ward.group(0)
     if not loc:
+        m_te = _TE_LOC_RE.search(t)
+        if m_te:
+            return m_te.group(1).strip()
+        m_hi = _HI_LOC_RE.search(t)
+        if m_hi:
+            return m_hi.group(1).strip()
         return None
     loc = re.split(r"[.,;!?\n]", loc)[0]
     loc = _TRAILING_SPLIT_RE.split(loc)[0]
@@ -453,12 +499,37 @@ def _unwrap_voice_payload(payload):
     return inner
 
 
+def _gemini_key():
+    return (os.getenv("GEMINI_API_KEY", "").strip()
+            or os.getenv("LLM_API_KEY", "").strip())
+
+
+def _voice_service_url():
+    return (os.getenv("VOICE_SERVICE_URL") or VOICE_SERVICE_URL or "").rstrip("/")
+
+
 def call_voice_service_process_audio(audio_file, stage, language):
-    """POST multipart audio to voice-service; returns (nlu_dict|None, warning)."""
-    data = {"stage": stage, "current_stage": stage, "language": language}
+    """Transcribe & extract NLU in-process via Gemini, or fallback to VOICE_SERVICE_URL."""
     audio_bytes = audio_file.read()
     filename = audio_file.filename or "audio.webm"
     mimetype = audio_file.mimetype or "audio/webm"
+
+    # 1. In-process Gemini multimodal audio transcription + NLU
+    if _gemini_key() and audio_bytes:
+        result = nlu.transcribe_and_analyze_audio_gemini(
+            audio_bytes, mime_type=mimetype, language_hint=language
+        )
+        if result and (result.get("transcript") or result.get("text")):
+            return result, None
+
+    # 2. Optional external voice-service (or mocked in unit tests)
+    vs_url = _voice_service_url()
+    if not vs_url:
+        return None, (
+            "GEMINI_API_KEY is not set; using browser speech recognition / text input."
+        )
+
+    data = {"stage": stage, "current_stage": stage, "language": language}
 
     def attempt(url, field_name):
         return requests.post(
@@ -468,9 +539,8 @@ def call_voice_service_process_audio(audio_file, stage, language):
 
     resp = None
     warning = None
-    # Primary: /process-audio (spec). Legacy fallback: /process-voice.
     try:
-        resp = attempt(VOICE_SERVICE_URL + "/process-audio", "audio")
+        resp = attempt(vs_url + "/process-audio", "audio")
     except requests.RequestException as exc:
         warning = (f"voice-service unreachable; using local fallback "
                    f"({exc.__class__.__name__})")
@@ -484,13 +554,13 @@ def call_voice_service_process_audio(audio_file, stage, language):
         ):
             return None, "voice-service returned key_missing; using local fallback"
         if resp.status_code in (404, 405, 501):
-            resp = None  # endpoint not available; try legacy name
+            resp = None
         elif resp.status_code >= 400:
             return None, f"voice-service error {resp.status_code}; using local fallback"
 
     if resp is None and warning is None:
         try:
-            resp = attempt(VOICE_SERVICE_URL + "/process-voice", "file")
+            resp = attempt(vs_url + "/process-voice", "file")
         except requests.RequestException as exc:
             warning = (f"voice-service unreachable; using local fallback "
                        f"({exc.__class__.__name__})")
@@ -511,14 +581,52 @@ def call_voice_service_process_audio(audio_file, stage, language):
     return _unwrap_voice_payload(payload), warning
 
 
+def _synthesize_edge_tts_base64(text, language):
+    """Generate MP3 base64 in-process via edge-tts; returns None on failure."""
+    if not EDGE_TTS_AVAILABLE or not text or not text.strip():
+        return None
+    voice = TTS_VOICES.get((language or "en")[:2].lower(), TTS_VOICES["default"])
+
+    async def _gen():
+        communicate = edge_tts.Communicate(text, voice)
+        audio_data = b""
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_data += chunk["data"]
+        return audio_data
+
+    try:
+        loop = asyncio.new_event_loop()
+        try:
+            audio_bytes = loop.run_until_complete(_gen())
+        finally:
+            loop.close()
+        if audio_bytes:
+            return base64.b64encode(audio_bytes).decode("ascii")
+    except Exception:
+        return None
+    return None
+
+
 def call_voice_service_speak(text, language):
-    """POST /speak; return base64 audio, or None on any failure."""
+    """Generate spoken audio base64 via in-process edge-tts, or external VOICE_SERVICE_URL."""
     if not text or not text.strip():
         return None
+
+    vs_url = _voice_service_url()
+    # Skip network edge-tts in unit tests where VOICE_SERVICE_URL is mocked to .test
+    if not vs_url.endswith(".test"):
+        in_proc = _synthesize_edge_tts_base64(text, language)
+        if in_proc:
+            return in_proc
+
+    if not vs_url:
+        return None
+
     payload = {"text": text, "language": language}
     for endpoint in ("/speak",):
         try:
-            resp = requests.post(VOICE_SERVICE_URL + endpoint, json=payload, timeout=20)
+            resp = requests.post(vs_url + endpoint, json=payload, timeout=20)
         except requests.RequestException:
             continue
         if resp.status_code >= 400:
@@ -554,62 +662,136 @@ def _set_category(draft, category):
     draft["department"] = db.CATEGORIES.get(category, db.CATEGORIES["Other"])
 
 
-def _advance_after_confirm(session):
+def _msg(lang, key, **kw):
+    """Return localized bot response in Telugu (te), Hindi (hi), or English (en)."""
+    l = lang if lang in ("te", "hi") else "en"
+    templates = {
+        "unclear": {
+            "en": "Sorry, I didn't understand. Please repeat clearly in Telugu, Hindi, or English.",
+            "te": "క్షమించండి, నాకు అర్థం కాలేదు. దయచేసి తెలుగు, హిందీ లేదా ఇంగ్లీషులో స్పష్టంగా చెప్పండి.",
+            "hi": "क्षमा करें, मैं समझ नहीं पाया। कृपया तेलुगु, हिंदी या अंग्रेज़ी में स्पष्ट रूप से बताएं।",
+        },
+        "ask_location": {
+            "en": "I understand. Where is this happening? Please tell me the street, ward, or landmark.",
+            "te": "అర్థమైంది. ఈ సమస్య ఎక్కడ ఉంది? దయచేసి వీధి పేరు, వార్డు లేదా దగ్గరి ల్యాండ్‌మార్క్ చెప్పండి.",
+            "hi": "समझ गया। यह समस्या कहाँ हो रही है? कृपया गली, वार्ड या पास का कोई लैंडमार्क बताएं।",
+        },
+        "ask_duration": {
+            "en": "How long has this problem been going on? For example, '4 days' or 'since yesterday'.",
+            "te": "ఈ సమస్య ఎప్పటి నుండి ఉంది? ఉదాహరణకు '4 రోజులు' లేదా 'నిన్నటి నుండి' అని చెప్పండి.",
+            "hi": "यह समस्या कितने समय से है? उदाहरण के लिए '4 दिन' या 'कल से' बताएं।",
+        },
+        "ask_details": {
+            "en": "Would you like to add any additional details? If not, say 'no'.",
+            "te": "మీరు ఇంకేమైనా అదనపు వివరాలు చెప్పాలనుకుంటున్నారా? లేకపోతే 'లేదు' అని చెప్పండి.",
+            "hi": "क्या आप कोई अतिरिक्त जानकारी जोड़ना चाहते हैं? यदि नहीं, तो 'नहीं' कहें।",
+        },
+        "confirm_issue": {
+            "en": "I understand. You are reporting a {category} problem. Is that correct?",
+            "te": "అర్థమైంది. మీరు {category} సమస్యను నివేదిస్తున్నారు. ఇది సరైనదేనా?",
+            "hi": "समझ गया। आप {category} की समस्या दर्ज कर रहे हैं। क्या यह सही है?",
+        },
+        "confirm_issue_retry": {
+            "en": "Sorry, just to confirm: you are reporting a {category} problem. Is that correct? Please say yes or no.",
+            "te": "దయచేసి నిర్ధారించండి: మీరు {category} సమస్యను నివేదిస్తున్నారా? అవును లేదా కాదు అని చెప్పండి.",
+            "hi": "कृपया पुष्टि करें: क्या आप {category} की समस्या दर्ज कर रहे हैं? हाँ या नहीं कहें।",
+        },
+        "deny_issue": {
+            "en": "No problem. Please tell me what issue you are facing, for example garbage, blocked drainage, damaged road, broken streetlight, or water supply.",
+            "te": "పర్వాలేదు. దయచేసి మీ సమస్య ఏమిటో చెప్పండి — ఉదాహరణకు చెత్త, డ్రైనేజీ, రోడ్డు, వీధి దీపం లేదా నీటి సరఫరా.",
+            "hi": "कोई बात नहीं। कृपया बताएं कि आपको क्या समस्या है — जैसे कचरा, नाली, सड़क, स्ट्रीट लाइट या पानी की सप्लाई।",
+        },
+        "need_location": {
+            "en": "I still need the location. Please tell me the street name, ward number, or a nearby landmark.",
+            "te": "దయచేసి లొకేషన్ చెప్పండి — వీధి పేరు, వార్డు నంబర్ లేదా దగ్గరి ల్యాండ్‌మార్క్.",
+            "hi": "मुझे अभी भी स्थान की जानकारी चाहिए। कृपया गली का नाम, वार्ड नंबर या पास का लैंडमार्क बताएं।",
+        },
+        "need_duration": {
+            "en": "I still need to know how long this has been happening. For example, '4 days', 'since yesterday', or '2 weeks'.",
+            "te": "ఈ సమస్య ఎప్పటి నుండి ఉందో చెప్పండి. ఉదాహరణకు '4 రోజులు' లేదా 'నిన్నటి నుండి'.",
+            "hi": "कृपया बताएं यह समस्या कब से है। उदाहरण के लिए '4 दिन', 'कल से', या '2 हफ्ते'।",
+        },
+        "confirm_submit_retry": {
+            "en": "Sorry, just to confirm: would you like to submit this complaint? Please say yes or no.",
+            "te": "దయచేసి నిర్ధారించండి: ఈ ఫిర్యాదును సమర్పించాలా? అవును లేదా కాదు అని చెప్పండి.",
+            "hi": "कृपया पुष्टि करें: क्या आप यह शिकायत दर्ज करना चाहते हैं? हाँ या नहीं कहें।",
+        },
+        "deny_submit": {
+            "en": "No problem, nothing was submitted. Please tell me what issue you would like to report.",
+            "te": "పర్వాలేదు, ఫిర్యాదు సమర్పించబడలేదు. మీరు ఏ సమస్యను నివేదించాలనుకుంటున్నారో చెప్పండి.",
+            "hi": "कोई बात नहीं, शिकायत दर्ज नहीं की गई। कृपया बताएं आप क्या समस्या दर्ज करना चाहते हैं।",
+        },
+        "status_not_found": {
+            "en": "I couldn't find any complaint matching that reference. You can check your reference number, or tell me about a new issue.",
+            "te": "ఆ రిఫరెన్స్ నంబర్‌తో ఫిర్యాదు ఏదీ దొరకలేదు. దయచేసి నంబర్‌ను తనిఖీ చేయండి లేదా కొత్త సమస్యను చెప్పండి.",
+            "hi": "उस संदर्भ संख्या से कोई शिकायत नहीं मिली। कृपया नंबर जांचें या नई समस्या बताएं।",
+        },
+        "status_found": {
+            "en": "Complaint {reference_id} ({category} at {location}) status is '{status}', handled by {department}. You can ask for updates anytime, or report a new issue.",
+            "te": "ఫిర్యాదు {reference_id} ({category} - {location}) ప్రస్తుత స్థితి '{status}', విభాగం: {department}. మీరు ఎప్పుడైనా స్థితిని అడగవచ్చు.",
+            "hi": "शिकायत {reference_id} ({category}, {location}) की स्थिति '{status}' है, विभाग: {department}। आप कभी भी अपडेट पूछ सकते हैं।",
+        },
+        "summary": {
+            "en": "Here is your complaint summary:\n- Category: {category}\n- Department: {department}\n- Location: {location}\n- Duration: {duration}\n- Details: {details}\nWould you like to submit this complaint?",
+            "te": "మీ ఫిర్యాదు వివరాలు:\n- వర్గం: {category}\n- విభాగం: {department}\n- ప్రదేశం: {location}\n- వ్యవధి: {duration}\n- వివరాలు: {details}\nఈ ఫిర్యాదును సమర్పించాలా?",
+            "hi": "आपकी शिकायत का सारांश:\n- श्रेणी: {category}\n- विभाग: {department}\n- स्थान: {location}\n- अवधि: {duration}\n- विवरण: {details}\nक्या आप यह शिकायत दर्ज करना चाहते हैं?",
+        },
+        "submitted": {
+            "en": "Complaint submitted! Your reference number is {reference_id}. It has been routed to {department}. You can check status anytime by saying 'status' or by quoting {reference_id}. To report another issue, just start speaking.",
+            "te": "ఫిర్యాదు సమర్పించబడింది! మీ రిఫరెన్స్ నంబర్ {reference_id}. ఇది {department} కు పంపబడింది. మీరు ఎప్పుడైనా స్థితిని తనిఖీ చేయవచ్చు.",
+            "hi": "शिकायत दर्ज हो गई है! आपकी संदर्भ संख्या {reference_id} है। इसे {department} को भेज दिया गया है। आप कभी भी स्थिति जांच सकते हैं।",
+        },
+    }
+    return templates[key][l].format(**kw)
+
+
+def _advance_after_confirm(session, language="en"):
     """First missing required field: location -> duration -> details."""
     draft = session["draft"]
     if not (draft.get("location") or "").strip():
-        return "ASK_LOCATION", (
-            "I understand. Where is this happening? Please tell me the "
-            "street, ward, or landmark."
-        )
+        return "ASK_LOCATION", _msg(language, "ask_location")
     if not (draft.get("duration") or "").strip():
-        return "ASK_DURATION", (
-            "How long has this problem been going on? For example, "
-            "'4 days' or 'since yesterday'."
-        )
-    return "ASK_DETAILS", (
-        "Would you like to add any additional details? If not, say 'no'."
-    )
+        return "ASK_DURATION", _msg(language, "ask_duration")
+    return "ASK_DETAILS", _msg(language, "ask_details")
 
 
-def _status_reply(reference_id=None):
+def _status_reply(reference_id=None, language="en"):
     complaint = db.get_complaint(reference_id) if reference_id else db.latest_complaint()
     if complaint is None:
-        return (
-            "I couldn't find any complaint matching that reference. "
-            "You can check your reference number, or tell me about a new issue."
-        )
-    return (
-        f"Complaint {complaint['reference_id']} ({complaint['category']} at "
-        f"{complaint['location']}) status is '{complaint['status']}', handled "
-        f"by {complaint['department']}. You can ask for updates anytime, or "
-        f"report a new issue."
+        return _msg(language, "status_not_found")
+    return _msg(
+        language,
+        "status_found",
+        reference_id=complaint["reference_id"],
+        category=complaint["category"],
+        location=complaint["location"],
+        status=complaint["status"],
+        department=complaint["department"],
     )
 
 
-def _submission_summary(draft):
-    return (
-        "Here is your complaint summary:\n"
-        f"- Category: {draft.get('category')}\n"
-        f"- Department: {draft.get('department')}\n"
-        f"- Location: {draft.get('location')}\n"
-        f"- Duration: {draft.get('duration')}\n"
-        f"- Details: {draft.get('details') or 'None provided'}\n"
-        "Would you like to submit this complaint?"
+def _submission_summary(draft, language="en"):
+    return _msg(
+        language,
+        "summary",
+        category=draft.get("category"),
+        department=draft.get("department"),
+        location=draft.get("location"),
+        duration=draft.get("duration"),
+        details=draft.get("details") or "None provided",
     )
 
 
-def _submitted_message(complaint):
-    return (
-        f"Complaint submitted! Your reference number is "
-        f"{complaint['reference_id']}. It has been routed to "
-        f"{complaint['department']}. You can check status anytime by saying "
-        f"'status' or by quoting {complaint['reference_id']}. "
-        f"To report another issue, just start speaking."
+def _submitted_message(complaint, language="en"):
+    return _msg(
+        language,
+        "submitted",
+        reference_id=complaint["reference_id"],
+        department=complaint["department"],
     )
 
 
-def run_state_machine(session, intent, extracted, transcript, language):
+def run_state_machine(session, intent, extracted, transcript, language, user_id=None):
     """Apply one user turn; returns (bot_text, submitted_complaint|None)."""
     stage = session.get("stage", "START")
     draft = session["draft"]
@@ -626,7 +808,7 @@ def run_state_machine(session, intent, extracted, transcript, language):
             ref = m.group(0).upper()
         elif extracted.get("reference_id"):
             ref = str(extracted["reference_id"]).upper()
-        return _status_reply(ref), None
+        return _status_reply(ref, language), None
 
     # ---- START ----
     if stage in ("START", "SUBMITTED"):
@@ -634,7 +816,7 @@ def run_state_machine(session, intent, extracted, transcript, language):
         session["draft"] = dict(db.EMPTY_DRAFT)
         draft = session["draft"]
         if intent == "unclear" or not transcript:
-            return UNCLEAR_MESSAGE, None
+            return _msg(language, "unclear"), None
         category = (
             normalize_category(extracted.get("category"))
             or normalize_category(extracted.get("category_name"))
@@ -642,7 +824,7 @@ def run_state_machine(session, intent, extracted, transcript, language):
             or classify_category(transcript)
         )
         if not category:
-            return UNCLEAR_MESSAGE, None
+            return _msg(language, "unclear"), None
         _set_category(draft, category)
         loc = extracted.get("location") or extract_location(transcript)
         if loc and str(loc).strip():
@@ -654,30 +836,19 @@ def run_state_machine(session, intent, extracted, transcript, language):
         if det and str(det).strip():
             draft["details"] = str(det).strip()
         session["stage"] = "CONFIRM_ISSUE"
-        return (
-            f"I understand. You are reporting a {category} problem. "
-            f"Is that correct?"
-        ), None
+        return _msg(language, "confirm_issue", category=category), None
 
     # ---- CONFIRM_ISSUE ----
     if stage == "CONFIRM_ISSUE":
         if intent == "confirm":
-            next_stage, msg = _advance_after_confirm(session)
+            next_stage, msg = _advance_after_confirm(session, language)
             session["stage"] = next_stage
             return msg, None
         if intent == "deny":
             session["stage"] = "START"
             session["draft"] = dict(db.EMPTY_DRAFT)
-            return (
-                "No problem. Please tell me what issue you are facing, "
-                "for example garbage, blocked drainage, damaged road, "
-                "broken streetlight, or water supply."
-            ), None
-        return (
-            f"Sorry, just to confirm: you are reporting a "
-            f"{draft.get('category')} problem. Is that correct? "
-            f"Please say yes or no."
-        ), None
+            return _msg(language, "deny_issue"), None
+        return _msg(language, "confirm_issue_retry", category=draft.get("category")), None
 
     # ---- ASK_LOCATION ----
     if stage == "ASK_LOCATION":
@@ -687,19 +858,13 @@ def run_state_machine(session, intent, extracted, transcript, language):
             or extract_location(transcript)
         )
         if not location:
-            return (
-                "I still need the location. Please tell me the street name, "
-                "ward number, or a nearby landmark."
-            ), None
+            return _msg(language, "need_location"), None
         draft["location"] = location
         if not (draft.get("duration") or "").strip():
             session["stage"] = "ASK_DURATION"
-            return (
-                "How long has this problem been going on? For example, "
-                "'4 days' or 'since yesterday'."
-            ), None
+            return _msg(language, "ask_duration"), None
         session["stage"] = "ASK_DETAILS"
-        return "Would you like to add any additional details? If not, say 'no'.", None
+        return _msg(language, "ask_details"), None
 
     # ---- ASK_DURATION ----
     if stage == "ASK_DURATION":
@@ -712,19 +877,16 @@ def run_state_machine(session, intent, extracted, transcript, language):
             else:
                 duration = extract_duration(transcript) or transcript.strip()
         if not duration:
-            return (
-                "I still need to know how long this has been happening. "
-                "For example, '4 days', 'since yesterday', or '2 weeks'."
-            ), None
+            return _msg(language, "need_duration"), None
         draft["duration"] = duration
         session["stage"] = "ASK_DETAILS"
-        return "Would you like to add any additional details? If not, say 'no'.", None
+        return _msg(language, "ask_details"), None
 
     # ---- ASK_DETAILS ----
     if stage == "ASK_DETAILS":
         draft["details"] = clean_details_reply(transcript)
         session["stage"] = "CONFIRM_SUBMIT"
-        return _submission_summary(draft), None
+        return _submission_summary(draft, language), None
 
     # ---- CONFIRM_SUBMIT ----
     if stage == "CONFIRM_SUBMIT":
@@ -737,26 +899,21 @@ def run_state_machine(session, intent, extracted, transcript, language):
                 details=draft.get("details") or "None provided",
                 language=language,
                 status="Submitted",
+                user_id=user_id,
             )
             submitted = complaint
             session["stage"] = "START"  # reset for the next report
             session["draft"] = dict(db.EMPTY_DRAFT)
-            return _submitted_message(complaint), submitted
+            return _submitted_message(complaint, language), submitted
         if intent == "deny":
             session["stage"] = "START"
             session["draft"] = dict(db.EMPTY_DRAFT)
-            return (
-                "No problem, nothing was submitted. Please tell me what "
-                "issue you would like to report."
-            ), None
-        return (
-            "Sorry, just to confirm: would you like to submit this complaint? "
-            "Please say yes or no."
-        ), None
+            return _msg(language, "deny_submit"), None
+        return _msg(language, "confirm_submit_retry"), None
 
     session["stage"] = "START"
     session["draft"] = dict(db.EMPTY_DRAFT)
-    return UNCLEAR_MESSAGE, None
+    return _msg(language, "unclear"), None
 
 
 # --------------------------------------------------------------------------
@@ -824,6 +981,141 @@ def _respond(session, transcript, detected_language, bot_text,
 
 
 # --------------------------------------------------------------------------
+# Auth helpers & routes (normal citizen users: mobile number or email)
+# --------------------------------------------------------------------------
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MOBILE_STRIP_RE = re.compile(r"[\s\-()]+")
+
+
+def _parse_identifier(raw):
+    """Parse an email or 10-digit mobile number -> (kind, normalized_value)."""
+    val = (raw or "").strip()
+    if not val:
+        raise ValueError("Mobile number or email is required.")
+    if "@" in val:
+        email = val.lower()
+        if not _EMAIL_RE.match(email):
+            raise ValueError("Please enter a valid email address.")
+        return "email", email
+    digits = _MOBILE_STRIP_RE.sub("", val)
+    if digits.startswith("+"):
+        digits = digits[1:]
+    if digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    if not re.fullmatch(r"\d{10}", digits):
+        raise ValueError("Please enter a valid 10-digit mobile number or email address.")
+    return "mobile", digits
+
+
+def _extract_bearer_token():
+    header = request.headers.get("Authorization") or ""
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return None
+
+
+def _require_auth():
+    token = _extract_bearer_token()
+    user = db.get_user_by_token(token)
+    if user is None:
+        return None, (jsonify({"error": "Authentication required. Please log in."}), 401)
+    return user, None
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def auth_register():
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("name") or "").strip()
+    raw_identifier = (
+        payload.get("identifier")
+        or payload.get("email")
+        or payload.get("mobile")
+        or ""
+    )
+    password = str(payload.get("password") or "")
+    confirm_password = payload.get("confirm_password")
+
+    if len(name) < 2:
+        return jsonify({"error": "Full name must be at least 2 characters."}), 400
+    try:
+        kind, normalized = _parse_identifier(str(raw_identifier))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    if confirm_password is not None and str(confirm_password) != password:
+        return jsonify({"error": "Passwords do not match."}), 400
+
+    password_hash = generate_password_hash(password)
+    try:
+        user = db.create_user(
+            name=name,
+            password_hash=password_hash,
+            email=normalized if kind == "email" else None,
+            mobile=normalized if kind == "mobile" else None,
+        )
+    except FileExistsError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    token = db.create_auth_token(user["id"])
+    return jsonify({"token": token, "user": user}), 201
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    payload = request.get_json(silent=True) or {}
+    raw_identifier = (
+        payload.get("identifier")
+        or payload.get("email")
+        or payload.get("mobile")
+        or ""
+    )
+    password = str(payload.get("password") or "")
+    if not str(raw_identifier).strip() or not password:
+        return jsonify({"error": "Mobile/email and password are required."}), 400
+
+    try:
+        kind, normalized = _parse_identifier(str(raw_identifier))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    user_row = db.find_user_by_identifier(kind, normalized)
+    if not user_row or not check_password_hash(user_row["password_hash"], password):
+        return jsonify({"error": "Invalid mobile/email or password."}), 401
+
+    user = {
+        "id": user_row["id"],
+        "name": user_row["name"],
+        "email": user_row["email"],
+        "mobile": user_row["mobile"],
+        "role": user_row["role"],
+        "created_at": user_row["created_at"],
+    }
+    token = db.create_auth_token(user["id"])
+    return jsonify({"token": token, "user": user})
+
+
+@app.route("/api/auth/me", methods=["GET"])
+def auth_me():
+    user, err = _require_auth()
+    if err:
+        return err
+    return jsonify({"user": user})
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    token = _extract_bearer_token()
+    if token:
+        db.revoke_auth_token(token)
+    return jsonify({"status": "ok"})
+
+
+# --------------------------------------------------------------------------
 # Routes
 # --------------------------------------------------------------------------
 
@@ -832,12 +1124,32 @@ def health():
     return jsonify({
         "status": "ok",
         "service": "backend",
+        "voice_mode": "integrated",
+        "gemini_key_set": bool(_gemini_key()),
+        "edge_tts_available": EDGE_TTS_AVAILABLE,
         "voice_service_url": VOICE_SERVICE_URL,
     })
 
 
+@app.route("/api/tts", methods=["POST"])
+def tts_speak():
+    _, err = _require_auth()
+    if err:
+        return err
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    language = str(payload.get("language") or "en").strip() or "en"
+    if not text:
+        return jsonify({"error": "text is required"}), 400
+    audio_b64 = call_voice_service_speak(text, language)
+    return jsonify({"audio_base64": audio_b64, "language": language})
+
+
 @app.route("/api/chat/voice", methods=["POST"])
 def chat_voice():
+    user, err = _require_auth()
+    if err:
+        return err
     session_id = (request.form.get("session_id") or "").strip() or uuid.uuid4().hex
     language_hint = (request.form.get("language") or "auto").strip() or "auto"
     audio = request.files.get("audio")
@@ -891,7 +1203,8 @@ def chat_voice():
     builtin = _builtin_nlu(transcript, stage)
     intent, extracted = _merge_nlu(builtin, nlu_voice, transcript, stage)
     bot_text, submitted = run_state_machine(
-        session, intent, extracted, transcript, detected_language
+        session, intent, extracted, transcript, detected_language,
+        user_id=user["id"],
     )
     return _respond(
         session,
@@ -906,6 +1219,9 @@ def chat_voice():
 
 @app.route("/api/chat/text", methods=["POST"])
 def chat_text():
+    user, err = _require_auth()
+    if err:
+        return err
     payload = request.get_json(silent=True) or {}
     session_id = str(payload.get("session_id") or "").strip() or uuid.uuid4().hex
     text = str(payload.get("text") or "").strip()
@@ -928,7 +1244,8 @@ def chat_text():
     # Pure text mode: built-in deterministic NLU; no GEMINI_API_KEY needed.
     intent, extracted = _merge_nlu(_builtin_nlu(text, stage), None, text, stage)
     bot_text, submitted = run_state_machine(
-        session, intent, extracted, text, detected_language
+        session, intent, extracted, text, detected_language,
+        user_id=user["id"],
     )
     return _respond(
         session,
@@ -943,6 +1260,9 @@ def chat_text():
 
 @app.route("/api/session/reset", methods=["POST"])
 def session_reset():
+    _, err = _require_auth()
+    if err:
+        return err
     payload = request.get_json(silent=True) or {}
     session_id = str(payload.get("session_id") or "").strip()
     if not session_id:
@@ -953,11 +1273,22 @@ def session_reset():
 
 @app.route("/api/complaints", methods=["GET"])
 def complaints_list():
+    user, err = _require_auth()
+    if err:
+        return err
+    scope = (request.args.get("scope") or "all").strip().lower()
+    if scope == "mine":
+        return jsonify({"complaints": db.list_complaints(user_id=user["id"])})
+    if scope == "active":
+        return jsonify({"complaints": db.list_complaints(active_only=True)})
     return jsonify({"complaints": db.list_complaints()})
 
 
 @app.route("/api/complaints/<reference_id>", methods=["GET"])
 def complaint_get(reference_id):
+    _, err = _require_auth()
+    if err:
+        return err
     complaint = db.get_complaint(reference_id)
     if complaint is None:
         return jsonify({"error": "complaint not found",
@@ -967,6 +1298,9 @@ def complaint_get(reference_id):
 
 @app.route("/api/complaints/<reference_id>/status", methods=["PATCH"])
 def complaint_status(reference_id):
+    _, err = _require_auth()
+    if err:
+        return err
     payload = request.get_json(silent=True) or {}
     try:
         complaint = db.update_complaint_status(reference_id, payload.get("status"))

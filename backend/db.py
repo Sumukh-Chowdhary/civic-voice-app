@@ -12,9 +12,10 @@ created automatically.
 
 import json
 import os
+import secrets
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 DEFAULT_DB_PATH = os.getenv("SQLITE_DB_PATH", "./civic.db")
 
@@ -52,6 +53,24 @@ EMPTY_DRAFT = {
 _lock = threading.RLock()
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    mobile TEXT UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'citizen',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS complaints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reference_id TEXT UNIQUE NOT NULL,
@@ -62,6 +81,7 @@ CREATE TABLE IF NOT EXISTS complaints (
     details TEXT,
     language TEXT NOT NULL DEFAULT 'en',
     status TEXT NOT NULL DEFAULT 'Submitted',
+    user_id INTEGER,
     created_at TEXT NOT NULL
 );
 
@@ -135,6 +155,12 @@ def init_db():
     """Create schema and seed demo complaints if the table is empty."""
     with _lock, _connect() as conn:
         conn.executescript(SCHEMA)
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(complaints)").fetchall()
+        }
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE complaints ADD COLUMN user_id INTEGER")
         count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if count == 0:
             conn.executemany(
@@ -166,6 +192,7 @@ def _complaint_row_to_dict(row):
         "details": row["details"],
         "language": row["language"],
         "status": row["status"],
+        "user_id": row["user_id"],
         "created_at": row["created_at"],
     }
 
@@ -185,7 +212,7 @@ def _next_reference_id(conn):
 
 
 def create_complaint(category, department, location, duration, details,
-                     language="en", status="Submitted"):
+                     language="en", status="Submitted", user_id=None):
     """Insert a complaint and return the saved record."""
     if category not in CATEGORIES:
         category = "Other"
@@ -200,8 +227,8 @@ def create_complaint(category, department, location, duration, details,
                     """
                     INSERT INTO complaints
                         (reference_id, category, department, location, duration,
-                         details, language, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         details, language, status, user_id, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         reference_id,
@@ -212,6 +239,7 @@ def create_complaint(category, department, location, duration, details,
                         details,
                         language or "en",
                         status or "Submitted",
+                        user_id,
                         _utcnow(),
                     ),
                 )
@@ -225,11 +253,20 @@ def create_complaint(category, department, location, duration, details,
         return _complaint_row_to_dict(row)
 
 
-def list_complaints():
-    """All complaints, newest first."""
+def list_complaints(user_id=None, active_only=False):
+    """List complaints newest first, optionally filtered by user_id or active status."""
+    clauses = []
+    params = []
+    if user_id is not None:
+        clauses.append("user_id = ?")
+        params.append(user_id)
+    if active_only:
+        clauses.append("status != 'Resolved'")
+    where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM complaints ORDER BY created_at DESC, id DESC"
+            f"SELECT * FROM complaints {where_sql} ORDER BY created_at DESC, id DESC",
+            tuple(params),
         ).fetchall()
     return [_complaint_row_to_dict(r) for r in rows]
 
@@ -347,3 +384,115 @@ def reset_session(session_id):
     }
     save_session(session)
     return session
+
+
+# --------------------------------------------------------------------------
+# Users & Auth Tokens (normal citizen users)
+# --------------------------------------------------------------------------
+
+def _user_row_to_dict(row):
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "mobile": row["mobile"],
+        "role": row["role"],
+        "created_at": row["created_at"],
+    }
+
+
+def create_user(name, password_hash, email=None, mobile=None):
+    """Register a normal citizen user with email and/or mobile."""
+    if not email and not mobile:
+        raise ValueError("Either email or mobile number is required.")
+    with _lock, _connect() as conn:
+        if email:
+            existing = conn.execute(
+                "SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,)
+            ).fetchone()
+            if existing:
+                raise FileExistsError("An account with this email already exists.")
+        if mobile:
+            existing = conn.execute(
+                "SELECT id FROM users WHERE mobile = ?", (mobile,)
+            ).fetchone()
+            if existing:
+                raise FileExistsError("An account with this mobile number already exists.")
+        cur = conn.execute(
+            """
+            INSERT INTO users (name, email, mobile, password_hash, role, created_at)
+            VALUES (?, ?, ?, ?, 'citizen', ?)
+            """,
+            (name, email, mobile, password_hash, _utcnow()),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM users WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+        return _user_row_to_dict(row)
+
+
+def find_user_by_identifier(kind, value):
+    """Return full user row (including password_hash) by email or mobile."""
+    with _lock, _connect() as conn:
+        if kind == "email":
+            row = conn.execute(
+                "SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (value,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM users WHERE mobile = ?", (value,)
+            ).fetchone()
+    return dict(row) if row else None
+
+
+def create_auth_token(user_id, ttl_days=7):
+    """Issue a bearer token valid for ttl_days."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=ttl_days)
+    with _lock, _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO auth_tokens (token, user_id, created_at, expires_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (token, user_id, now.isoformat(), expires.isoformat()),
+        )
+        conn.commit()
+    return token
+
+
+def get_user_by_token(token):
+    """Return sanitized user dict for a valid, non-expired token, else None."""
+    if not token:
+        return None
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT u.*, t.expires_at
+            FROM auth_tokens t
+            JOIN users u ON u.id = t.user_id
+            WHERE t.token = ?
+            """,
+            (token,),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            expires_at = datetime.fromisoformat(row["expires_at"])
+        except (ValueError, TypeError):
+            expires_at = None
+        if expires_at is None or expires_at <= datetime.now(timezone.utc):
+            conn.execute("DELETE FROM auth_tokens WHERE token = ?", (token,))
+            conn.commit()
+            return None
+        return _user_row_to_dict(row)
+
+
+def revoke_auth_token(token):
+    if not token:
+        return
+    with _lock, _connect() as conn:
+        conn.execute("DELETE FROM auth_tokens WHERE token = ?", (token,))
+        conn.commit()

@@ -48,8 +48,30 @@ def offline_post(*args, **kwargs):
     raise requests.ConnectionError("voice-service offline (test)")
 
 
+class AuthedTestClient:
+    """Thin wrapper around Flask test_client that injects a Bearer token."""
+    def __init__(self, raw_client, token):
+        self._raw = raw_client
+        self._headers = {"Authorization": f"Bearer {token}"}
+
+    def _merge(self, kwargs):
+        headers = dict(self._headers)
+        headers.update(kwargs.pop("headers", {}) or {})
+        kwargs["headers"] = headers
+        return kwargs
+
+    def get(self, *args, **kwargs):
+        return self._raw.get(*args, **self._merge(kwargs))
+
+    def post(self, *args, **kwargs):
+        return self._raw.post(*args, **self._merge(kwargs))
+
+    def patch(self, *args, **kwargs):
+        return self._raw.patch(*args, **self._merge(kwargs))
+
+
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def anon_client(tmp_path, monkeypatch):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("VOICE_SERVICE_URL", "http://voice-service.test:5001")
     db.init_db()
@@ -58,6 +80,21 @@ def client(tmp_path, monkeypatch):
     app = main.app
     app.config.update(TESTING=True)
     return app.test_client()
+
+
+@pytest.fixture
+def client(anon_client):
+    resp = anon_client.post(
+        "/api/auth/register",
+        json={
+            "name": "Test Citizen",
+            "identifier": "citizen@example.com",
+            "password": "password123",
+        },
+    )
+    assert resp.status_code == 201
+    token = resp.get_json()["token"]
+    return AuthedTestClient(anon_client, token)
 
 
 def say_text(client, session_id, text, language="en"):
@@ -414,3 +451,177 @@ def test_voice_with_mocked_voice_service(client, monkeypatch):
     assert data["stage"] == "CONFIRM_ISSUE"
     assert data["draft_complaint"]["category"] == "Water Supply"
     assert data["key_warning"] in (None, "") or data["key_warning"]
+
+
+# --------------------------------------------------------------------------
+# Authentication & Route Protection
+# --------------------------------------------------------------------------
+
+def test_protected_routes_require_login(anon_client):
+    assert anon_client.get("/api/complaints").status_code == 401
+    assert anon_client.post("/api/chat/text", json={"text": "hello"}).status_code == 401
+    assert anon_client.post("/api/chat/voice").status_code == 401
+    assert anon_client.post("/api/session/reset", json={"session_id": "s1"}).status_code == 401
+    assert anon_client.get("/api/auth/me").status_code == 401
+
+
+def test_register_and_login_with_mobile_and_email(anon_client):
+    # Register with +91 formatted mobile number
+    r = anon_client.post(
+        "/api/auth/register",
+        json={
+            "name": "Ramesh Kumar",
+            "identifier": "+91 98765-43210",
+            "password": "secret123",
+            "confirm_password": "secret123",
+        },
+    )
+    assert r.status_code == 201
+    body = r.get_json()
+    assert body["user"]["mobile"] == "9876543210"
+    assert body["user"]["role"] == "citizen"
+    assert body["token"]
+
+    # Duplicate mobile -> 409
+    dup = anon_client.post(
+        "/api/auth/register",
+        json={
+            "name": "Another User",
+            "identifier": "9876543210",
+            "password": "secret123",
+        },
+    )
+    assert dup.status_code == 409
+
+    # Login with normalized mobile
+    login_r = anon_client.post(
+        "/api/auth/login",
+        json={"identifier": "9876543210", "password": "secret123"},
+    )
+    assert login_r.status_code == 200
+    token = login_r.get_json()["token"]
+
+    me_r = anon_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me_r.status_code == 200
+    assert me_r.get_json()["user"]["name"] == "Ramesh Kumar"
+
+    # Logout revokes token
+    anon_client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert anon_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_register_and_login_edge_cases(anon_client):
+    # Invalid identifier
+    r1 = anon_client.post(
+        "/api/auth/register",
+        json={"name": "Sita", "identifier": "12345", "password": "password1"},
+    )
+    assert r1.status_code == 400
+
+    # Short password
+    r2 = anon_client.post(
+        "/api/auth/register",
+        json={"name": "Sita", "identifier": "sita@example.com", "password": "123"},
+    )
+    assert r2.status_code == 400
+
+    # Password mismatch
+    r3 = anon_client.post(
+        "/api/auth/register",
+        json={
+            "name": "Sita",
+            "identifier": "sita@example.com",
+            "password": "password1",
+            "confirm_password": "password2",
+        },
+    )
+    assert r3.status_code == 400
+
+    # Wrong login password
+    anon_client.post(
+        "/api/auth/register",
+        json={"name": "Sita", "identifier": "sita@example.com", "password": "password1"},
+    )
+    bad = anon_client.post(
+        "/api/auth/login",
+        json={"identifier": "sita@example.com", "password": "wrongpassword"},
+    )
+    assert bad.status_code == 401
+
+
+def test_complaints_scope_mine_and_active(anon_client):
+    r1 = anon_client.post(
+        "/api/auth/register",
+        json={"name": "User One", "identifier": "u1@example.com", "password": "password1"},
+    )
+    t1 = r1.get_json()["token"]
+    c1 = AuthedTestClient(anon_client, t1)
+
+    r2 = anon_client.post(
+        "/api/auth/register",
+        json={"name": "User Two", "identifier": "u2@example.com", "password": "password1"},
+    )
+    t2 = r2.get_json()["token"]
+    c2 = AuthedTestClient(anon_client, t2)
+
+    # User 1 submits a complaint
+    say_text(c1, "s-u1", "garbage near Park Street")
+    say_text(c1, "s-u1", "yes")
+    say_text(c1, "s-u1", "2 days")
+    say_text(c1, "s-u1", "no")
+    submitted = say_text(c1, "s-u1", "yes").get_json()["submitted_complaint"]
+    ref = submitted["reference_id"]
+
+    # User 1 sees it in scope=mine; User 2 does not
+    u1_mine = c1.get("/api/complaints?scope=mine").get_json()["complaints"]
+    u2_mine = c2.get("/api/complaints?scope=mine").get_json()["complaints"]
+    assert any(x["reference_id"] == ref for x in u1_mine)
+    assert not any(x["reference_id"] == ref for x in u2_mine)
+
+    # scope=active excludes Resolved complaints
+    active = c2.get("/api/complaints?scope=active").get_json()["complaints"]
+    assert all(x["status"] != "Resolved" for x in active)
+    assert any(x["reference_id"] == ref for x in active)
+
+
+def test_telugu_and_hindi_full_flows(client):
+    # Telugu end-to-end flow
+    r1 = say_text(client, "te-1", "మా కాలనీలో చెత్త నాలుగు రోజులుగా ఎవరూ తీయలేదు", language="te")
+    d1 = r1.get_json()
+    assert d1["stage"] == "CONFIRM_ISSUE"
+    assert d1["detected_language"] == "te"
+    assert d1["draft_complaint"]["category"] == "Garbage Collection"
+    assert "సరైనదేనా" in d1["bot_text"]
+
+    # Confirm in Telugu -> should advance past location/duration if extracted, or ask next missing
+    r2 = say_text(client, "te-1", "అవును", language="te")
+    d2 = r2.get_json()
+    assert d2["stage"] in ("ASK_LOCATION", "ASK_DURATION", "ASK_DETAILS")
+    if d2["stage"] == "ASK_LOCATION":
+        d2 = say_text(client, "te-1", "విద్యానగర్", language="te").get_json()
+    if d2["stage"] == "ASK_DURATION":
+        d2 = say_text(client, "te-1", "నాలుగు రోజులు", language="te").get_json()
+    assert d2["stage"] == "ASK_DETAILS"
+    d3 = say_text(client, "te-1", "ఏమీ లేదు", language="te").get_json()
+    assert d3["stage"] == "CONFIRM_SUBMIT"
+    assert d3["draft_complaint"]["details"] == "None provided"
+    d4 = say_text(client, "te-1", "అవునండి", language="te").get_json()
+    assert d4["stage"] == "SUBMITTED"
+    assert d4["submitted_complaint"]["language"] == "te"
+
+    # Hindi end-to-end flow
+    h1 = say_text(client, "hi-1", "हमारे रोड पर बहुत गड्ढे हैं चार दिन से", language="hi").get_json()
+    assert h1["stage"] == "CONFIRM_ISSUE"
+    assert h1["detected_language"] == "hi"
+    assert h1["draft_complaint"]["category"] == "Damaged Road"
+    h2 = say_text(client, "hi-1", "हाँ", language="hi").get_json()
+    if h2["stage"] == "ASK_LOCATION":
+        h2 = say_text(client, "hi-1", "एमजी रोड", language="hi").get_json()
+    if h2["stage"] == "ASK_DURATION":
+        h2 = say_text(client, "hi-1", "चार दिन", language="hi").get_json()
+    assert h2["stage"] == "ASK_DETAILS"
+    h3 = say_text(client, "hi-1", "कुछ नहीं", language="hi").get_json()
+    assert h3["stage"] == "CONFIRM_SUBMIT"
+    h4 = say_text(client, "hi-1", "जी हाँ", language="hi").get_json()
+    assert h4["stage"] == "SUBMITTED"
+    assert h4["submitted_complaint"]["language"] == "hi"
