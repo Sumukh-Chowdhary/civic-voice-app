@@ -18,7 +18,7 @@
         </div>
 
         <div class="modal-header-actions">
-          <template v-if="mode !== 'choose'">
+          <template v-if="mode === 'manual' || (mode === 'voice' && !globalAlwaysPrefer)">
             <div class="lang-pills" role="group" aria-label="Language">
               <button
                 type="button"
@@ -37,7 +37,9 @@
                 తెలుగు (Telugu)
               </button>
             </div>
+          </template>
 
+          <template v-if="mode !== 'choose' && mode !== 'choose-lang'">
             <button
               v-if="mode === 'voice'"
               type="button"
@@ -50,7 +52,7 @@
               v-else-if="mode === 'manual'"
               type="button"
               class="btn-switch"
-              @click="switchMode('voice')"
+              @click="enterVoiceMode"
             >
               Use Voice
             </button>
@@ -406,6 +408,10 @@
             <div class="c-row"><span>Details</span><strong>{{ form.details || 'None provided' }}</strong></div>
           </div>
 
+          <p v-if="listeningConfirm" class="confirm-voice-hint">
+            Listening... Say <strong>"Yes"</strong> / <strong>"అవును"</strong> to submit, or <strong>"Edit"</strong> / <strong>"కాదు"</strong>.
+          </p>
+
           <div class="confirm-actions">
             <button type="button" class="btn-secondary" :disabled="submitting" @click="editFromConfirm">
               Edit Form
@@ -427,11 +433,12 @@ import { createDirectComplaint, extractVoiceFields } from '../api'
 const props = defineProps({
   initialMode: { type: String, default: 'choose' },
   initialLang: { type: String, default: 'en' },
+  globalAlwaysPrefer: { type: Boolean, default: false },
   speakFn: { type: Function, required: true },
   stopSpeakFn: { type: Function, required: true },
 })
 
-const emit = defineEmits(['close', 'submitted', 'open-tracker'])
+const emit = defineEmits(['close', 'submitted', 'open-tracker', 'save-global-lang'])
 
 const CATEGORY_LIST = [
   { name: 'Garbage Collection', department: 'Sanitation Department' },
@@ -477,6 +484,7 @@ const FIELD_TEXT = {
 
 const mode = ref(props.initialMode)
 const selectedLang = ref(props.initialLang === 'te' ? 'te' : 'en')
+const autoDetectedOnce = ref(false)
 const activeField = ref('issue')
 const showConfirmPopup = ref(false)
 const submitting = ref(false)
@@ -489,6 +497,7 @@ const micCountdown = ref(false)
 const isListening = ref(false)
 const isProcessing = ref(false)
 const liveTranscript = ref('')
+const listeningConfirm = ref(false)
 
 const form = reactive({
   issueText: '',
@@ -503,6 +512,8 @@ let speechRec = null
 let capturedText = ''
 let autoMicTimer = null
 let silenceTimer = null
+let noSpeechTimer = null
+let noSpeechRetries = 0
 let flowToken = 0
 
 const canReview = computed(() =>
@@ -518,6 +529,10 @@ function clearAutomationTimers() {
   if (silenceTimer) {
     clearTimeout(silenceTimer)
     silenceTimer = null
+  }
+  if (noSpeechTimer) {
+    clearTimeout(noSpeechTimer)
+    noSpeechTimer = null
   }
   micCountdown.value = false
   isSpeakingPrompt.value = false
@@ -580,9 +595,20 @@ async function speakFieldAndListen(field, autoStartMic = true) {
 }
 
 function enterVoiceMode() {
+  clearAutomationTimers()
+  stopMic(false)
   mode.value = 'voice'
   const firstBlank = nextBlankField() || 'issue'
-  speakFieldAndListen(firstBlank, true)
+  activeField.value = firstBlank
+
+  if (props.globalAlwaysPrefer) {
+    selectedLang.value = props.initialLang === 'te' ? 'te' : 'en'
+    speakFieldAndListen(firstBlank, true)
+  } else {
+    // Instant start without reading an English prompt first: auto-detects from user's voice!
+    autoDetectedOnce.value = false
+    startMic()
+  }
 }
 
 function switchMode(target) {
@@ -629,7 +655,35 @@ function toggleMic() {
   }
 }
 
+async function handleNoVoiceDetected() {
+  const myToken = flowToken
+  noSpeechRetries += 1
+  if (noSpeechRetries <= 1) {
+    const msg =
+      selectedLang.value === 'te'
+        ? 'మీ వాయిస్ వినిపించలేదు. దయచేసి స్పష్టంగా మాట్లాడండి.'
+        : "I didn't hear anything. Please speak clearly."
+    errorMsg.value = msg
+    await props.speakFn({ text: msg, language: selectedLang.value })
+    if (myToken === flowToken && mode.value === 'voice' && !showConfirmPopup.value) {
+      startMic()
+    }
+  } else {
+    noSpeechRetries = 0
+    const bye =
+      selectedLang.value === 'te'
+        ? 'వాయిస్ గుర్తించబడలేదు. మీరు సిద్ధంగా ఉన్నప్పుడు మైక్ నొక్కండి.'
+        : 'No voice detected. Tap the microphone whenever you are ready.'
+    errorMsg.value = bye
+    await props.speakFn({ text: bye, language: selectedLang.value })
+  }
+}
+
 function scheduleSilenceAutoSubmit() {
+  if (noSpeechTimer) {
+    clearTimeout(noSpeechTimer)
+    noSpeechTimer = null
+  }
   if (silenceTimer) {
     clearTimeout(silenceTimer)
   }
@@ -657,6 +711,15 @@ function startMic() {
     capturedText = ''
     liveTranscript.value = ''
 
+    // If user stays silent for 7s without saying a word, prompt once then close mic cleanly
+    noSpeechTimer = setTimeout(() => {
+      noSpeechTimer = null
+      if (isListening.value && !capturedText.trim()) {
+        stopMic(false)
+        handleNoVoiceDetected()
+      }
+    }, 7000)
+
     let finalChunks = ''
     speechRec.onresult = (event) => {
       let interim = ''
@@ -671,12 +734,20 @@ function startMic() {
       capturedText = (finalChunks + interim).trim()
       liveTranscript.value = capturedText
       if (capturedText) {
+        noSpeechRetries = 0
         scheduleSilenceAutoSubmit()
       }
     }
 
     speechRec.onerror = (e) => {
-      if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      if (e.error === 'no-speech') {
+        if (isListening.value && !capturedText.trim()) {
+          stopMic(false)
+          handleNoVoiceDetected()
+        }
+        return
+      }
+      if (e.error !== 'aborted') {
         errorMsg.value = 'Could not hear clearly. Tap the microphone to try again.'
       }
     }
@@ -686,9 +757,17 @@ function startMic() {
         clearTimeout(silenceTimer)
         silenceTimer = null
       }
+      if (noSpeechTimer) {
+        clearTimeout(noSpeechTimer)
+        noSpeechTimer = null
+      }
       if (isListening.value) {
         isListening.value = false
-        processCapturedSpeech()
+        if (capturedText.trim()) {
+          processCapturedSpeech()
+        } else {
+          handleNoVoiceDetected()
+        }
       }
     }
 
@@ -705,6 +784,10 @@ function stopMic(shouldProcess = true) {
     clearTimeout(silenceTimer)
     silenceTimer = null
   }
+  if (noSpeechTimer) {
+    clearTimeout(noSpeechTimer)
+    noSpeechTimer = null
+  }
   if (speechRec) {
     const wasListening = isListening.value
     isListening.value = false
@@ -715,7 +798,11 @@ function stopMic(shouldProcess = true) {
     }
     speechRec = null
     if (wasListening && shouldProcess) {
-      processCapturedSpeech()
+      if (capturedText.trim()) {
+        processCapturedSpeech()
+      } else {
+        handleNoVoiceDetected()
+      }
     }
   }
 }
@@ -726,24 +813,58 @@ async function processCapturedSpeech() {
   if (!spoken) return
 
   isProcessing.value = true
+  errorMsg.value = ''
   try {
     const extracted = await extractVoiceFields({
       text: spoken,
-      language: selectedLang.value,
+      language: props.globalAlwaysPrefer ? selectedLang.value : 'auto',
     })
 
+    if (!props.globalAlwaysPrefer && !autoDetectedOnce.value) {
+      selectedLang.value = extracted.detected_language === 'te' ? 'te' : 'en'
+      autoDetectedOnce.value = true
+    }
+
     const cur = activeField.value
+
     if (cur === 'issue') {
+      if (!extracted.issue_valid) {
+        isProcessing.value = false
+        errorMsg.value = extracted.issue_error
+        await props.speakFn({ text: extracted.issue_error, language: selectedLang.value })
+        if (mode.value === 'voice' && !showConfirmPopup.value) startMic()
+        return
+      }
       form.issueText = spoken
-      form.category = extracted.category || 'Other'
+      form.category = extracted.category
       form.department = extracted.department || 'General Civic Cell'
-      if (extracted.location && !form.location) form.location = extracted.location
-      if (extracted.duration && !form.duration) form.duration = extracted.duration
+      if (extracted.location_valid && extracted.location && !form.location) {
+        form.location = extracted.location
+      }
+      if (extracted.duration_valid && extracted.duration && !form.duration) {
+        form.duration = extracted.duration
+      }
     } else if (cur === 'location') {
-      form.location = extracted.location || spoken
-      if (extracted.duration && !form.duration) form.duration = extracted.duration
+      if (!extracted.location_valid) {
+        isProcessing.value = false
+        errorMsg.value = extracted.location_error
+        await props.speakFn({ text: extracted.location_error, language: selectedLang.value })
+        if (mode.value === 'voice' && !showConfirmPopup.value) startMic()
+        return
+      }
+      form.location = extracted.location
+      if (extracted.duration_valid && extracted.duration && !form.duration) {
+        form.duration = extracted.duration
+      }
     } else if (cur === 'duration') {
-      form.duration = extracted.duration || spoken
+      if (!extracted.duration_valid) {
+        isProcessing.value = false
+        errorMsg.value = extracted.duration_error
+        await props.speakFn({ text: extracted.duration_error, language: selectedLang.value })
+        if (mode.value === 'voice' && !showConfirmPopup.value) startMic()
+        return
+      }
+      form.duration = extracted.duration
     } else if (cur === 'details') {
       form.details = extracted.is_nothing ? 'None provided' : spoken
     }
@@ -775,11 +896,54 @@ function buildReadAloudText() {
   return `Here is your complaint: ${cat}, routed to ${dept}, at ${form.location}, since ${form.duration}, details: ${details}. Press Confirm and Submit to file this complaint.`
 }
 
-function readComplaintAloud() {
-  props.speakFn({
+async function readComplaintAloud(listenAfter = false) {
+  await props.speakFn({
     text: buildReadAloudText(),
     language: selectedLang.value,
   })
+  if (listenAfter && showConfirmPopup.value && mode.value === 'voice') {
+    startConfirmVoiceListener()
+  }
+}
+
+function startConfirmVoiceListener() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SpeechRec || !showConfirmPopup.value) return
+  try {
+    const rec = new SpeechRec()
+    rec.continuous = false
+    rec.interimResults = false
+    rec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
+    listeningConfirm.value = true
+    rec.onresult = (e) => {
+      const spoken = (e.results?.[0]?.[0]?.transcript || '').toLowerCase()
+      listeningConfirm.value = false
+      if (!showConfirmPopup.value) return
+      if (
+        spoken.includes('yes') ||
+        spoken.includes('submit') ||
+        spoken.includes('confirm') ||
+        spoken.includes('ok') ||
+        spoken.includes('అవును') ||
+        spoken.includes('సరే')
+      ) {
+        submitFinalComplaint()
+      } else if (
+        spoken.includes('no') ||
+        spoken.includes('edit') ||
+        spoken.includes('cancel') ||
+        spoken.includes('కాదు') ||
+        spoken.includes('వద్దు')
+      ) {
+        editFromConfirm()
+      }
+    }
+    rec.onerror = () => { listeningConfirm.value = false }
+    rec.onend = () => { listeningConfirm.value = false }
+    rec.start()
+  } catch {
+    listeningConfirm.value = false
+  }
 }
 
 function openConfirmPopup() {
@@ -794,10 +958,11 @@ function openConfirmPopup() {
     form.department = 'General Civic Cell'
   }
   showConfirmPopup.value = true
-  readComplaintAloud()
+  readComplaintAloud(mode.value === 'voice')
 }
 
 function editFromConfirm() {
+  listeningConfirm.value = false
   props.stopSpeakFn()
   showConfirmPopup.value = false
 }
@@ -1079,6 +1244,89 @@ onUnmounted(() => {
   border-color: var(--primary);
   color: var(--primary);
   background: var(--primary-soft);
+}
+
+/* IVR Language Selection Gate */
+.lang-gate-stage {
+  padding: 2.5rem 1.5rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 360px;
+}
+
+.lang-gate-card {
+  width: 100%;
+  max-width: 480px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-top: 4px solid var(--primary);
+  border-radius: 18px;
+  padding: 1.75rem;
+  text-align: center;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.lang-gate-card h3 {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.lang-gate-sub {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.lang-gate-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.btn-lang-choice {
+  min-height: 54px;
+  border-radius: 12px;
+  border: 1.5px solid var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-lang-choice:hover {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.btn-lang-choice.te {
+  border-color: #fde68a;
+  background: var(--gold-soft);
+  color: #b45309;
+}
+
+.btn-lang-choice.te:hover {
+  background: var(--gold);
+  color: #ffffff;
+}
+
+.always-prefer-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.always-prefer-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
 }
 
 /* Shining Legendary Mic */
@@ -1603,6 +1851,15 @@ onUnmounted(() => {
 .c-row strong {
   color: var(--text-primary);
   text-align: right;
+}
+
+.confirm-voice-hint {
+  font-size: 0.82rem;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 0.5rem 0.75rem;
+  border-radius: 9px;
+  text-align: center;
 }
 
 .confirm-actions {

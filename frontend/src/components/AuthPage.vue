@@ -71,15 +71,14 @@
         </div>
 
         <div class="field">
-          <label for="auth-password">Password</label>
+          <label for="auth-password">Password (Optional for now)</label>
           <div class="password-wrap">
             <input
               id="auth-password"
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
               :autocomplete="isRegister ? 'new-password' : 'current-password'"
-              placeholder="Minimum 6 characters"
-              required
+              placeholder="Enter any password"
             />
             <button
               type="button"
@@ -173,14 +172,12 @@ function validateClient() {
     let digits = raw.replace(/[\s\-()]+/g, '')
     if (digits.startsWith('+')) digits = digits.slice(1)
     if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2)
-    if (!/^\d{9,12}$/.test(digits)) {
-      return 'Please enter a valid mobile number or email address.'
+    if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1)
+    if (!/^\d{10}$/.test(digits)) {
+      return 'Please enter a valid 10-digit mobile number or email address.'
     }
   }
-  if (password.value.length < 6) {
-    return 'Password must be at least 6 characters.'
-  }
-  if (isRegister.value && password.value !== confirmPassword.value) {
+  if (isRegister.value && confirmPassword.value && password.value !== confirmPassword.value) {
     return 'Passwords do not match.'
   }
   return ''
@@ -209,7 +206,7 @@ async function handleSubmit() {
         })
 
     setAuthToken(res.token)
-    emit('authenticated', res.user)
+    emit('authenticated', res.user, isRegister.value)
   } catch (err) {
     errorMsg.value = err.message || 'Authentication failed. Please try again.'
   } finally {

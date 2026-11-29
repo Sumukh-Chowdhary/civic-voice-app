@@ -3,7 +3,9 @@
     <SiteNavbar
       :user="currentUser"
       :current-view="currentView"
+      :display-lang="displayLang"
       @navigate="navigateTo"
+      @open-settings="openSettingsModal(false)"
       @logout="handleLogout"
     />
 
@@ -27,34 +29,68 @@
       <section v-if="currentView === 'home'" class="home-view">
         <div class="home-hero-card">
           <div class="home-hero-copy">
-            <h1 class="home-welcome">Welcome, <span class="name-accent">{{ currentUser.name }}</span></h1>
+            <h1 class="home-welcome">{{ t(displayLang, 'welcome') }} <span class="name-accent">{{ currentUser.name }}</span></h1>
             <p class="home-sub">
-              Speak in Telugu or English to raise a civic complaint, or fill out the form manually.
+              {{ t(displayLang, 'homeSub') }}
             </p>
+            <div class="voice-cmd-hints">
+              <span>{{ t(displayLang, 'trySaying') }}</span>
+              <span class="cmd-tag">"Raise complaint"</span>
+              <span class="cmd-tag">"Status"</span>
+              <span class="cmd-tag">"Settings"</span>
+              <span class="cmd-tag">"Set Telugu"</span>
+            </div>
           </div>
-          <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-              <line x1="8" y1="23" x2="16" y2="23" />
-            </svg>
-            Raise Complaint
-          </button>
+
+          <div class="home-hero-actions">
+            <div class="global-mic-wrap" :class="{ listening: globalListening }">
+              <div class="global-mic-halo" />
+              <button
+                type="button"
+                class="global-mic-btn"
+                :class="{ active: globalListening }"
+                :title="globalListening ? 'Stop voice command' : 'Global Voice Command'"
+                @click="toggleGlobalCommandMic"
+              >
+                <span class="mic-sheen" aria-hidden="true" />
+                <svg v-if="!globalListening" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                </svg>
+              </button>
+              <span class="global-mic-label">
+                {{ globalListening ? t(displayLang, 'listening') : t(displayLang, 'voiceCommand') }}
+              </span>
+            </div>
+
+            <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
+              {{ t(displayLang, 'raiseComplaint') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="globalFeedback" class="global-cmd-toast">
+          <span>{{ globalFeedback }}</span>
+          <button type="button" class="toast-close" @click="globalFeedback = ''">×</button>
         </div>
 
         <!-- User's Complaint Stats -->
         <div class="stats-grid">
           <div class="stat-card accent-blue">
-            <div class="stat-label">My Total Complaints</div>
+            <div class="stat-label">{{ t(displayLang, 'statTotal') }}</div>
             <div class="stat-value">{{ myStats.total }}</div>
           </div>
           <div class="stat-card accent-amber">
-            <div class="stat-label">Active / In Progress</div>
+            <div class="stat-label">{{ t(displayLang, 'statActive') }}</div>
             <div class="stat-value primary">{{ myStats.active }}</div>
           </div>
           <div class="stat-card accent-emerald">
-            <div class="stat-label">Resolved</div>
+            <div class="stat-label">{{ t(displayLang, 'statResolved') }}</div>
             <div class="stat-value success">{{ myStats.resolved }}</div>
           </div>
         </div>
@@ -63,19 +99,19 @@
         <div class="my-recent-card">
           <div class="recent-header">
             <div>
-              <h2>My Recent Complaints</h2>
-              <p>Track the status of issues you have reported.</p>
+              <h2>{{ t(displayLang, 'recentTitle') }}</h2>
+              <p>{{ t(displayLang, 'recentSub') }}</p>
             </div>
             <button type="button" class="btn-link" @click="navigateTo('my-complaints')">
-              View all →
+              {{ t(displayLang, 'viewAll') }}
             </button>
           </div>
 
           <div v-if="loadingMyComplaints" class="recent-empty">
-            Loading your complaints...
+            {{ t(displayLang, 'loadingComplaints') }}
           </div>
           <div v-else-if="myComplaints.length === 0" class="recent-empty">
-            You haven't raised any complaints yet. Click <strong>Raise Complaint</strong> above to get started.
+            {{ t(displayLang, 'noComplaints') }}
           </div>
           <div v-else class="recent-list">
             <article v-for="item in myComplaints.slice(0, 5)" :key="item.reference_id" class="recent-row">
@@ -105,7 +141,8 @@
         v-if="currentView === 'my-complaints' || currentView === 'all-complaints'"
         ref="trackerRef"
         :scope="currentView === 'my-complaints' ? 'mine' : 'active'"
-        @ask-status-voice="openRaiseModal('voice')"
+        :initial-lang="preferredLang"
+        :speak-fn="handleSpeak"
       />
     </main>
 
@@ -114,11 +151,26 @@
       v-if="currentUser && showRaiseModal"
       :initial-mode="modalInitialMode"
       :initial-lang="preferredLang"
+      :global-always-prefer="globalAlwaysPrefer"
       :speak-fn="handleSpeak"
       :stop-speak-fn="stopPlayback"
       @close="closeRaiseModal"
       @submitted="onComplaintSubmitted"
       @open-tracker="openTrackerFromModal"
+      @save-global-lang="saveGlobalSettings"
+    />
+
+    <!-- Global Language & Voice Settings / Post-Registration Onboarding Modal -->
+    <SettingsModal
+      v-if="currentUser && showSettingsModal"
+      :onboarding="onboardingSettings"
+      :display-lang="displayLang"
+      :always-prefer="globalAlwaysPrefer"
+      :preferred-lang="preferredLang"
+      :speak-fn="handleSpeak"
+      :stop-speak-fn="stopPlayback"
+      @close="showSettingsModal = false"
+      @save="saveGlobalSettings"
     />
 
     <SiteFooter :user="currentUser" @navigate="navigateTo" />
@@ -142,6 +194,9 @@ import LandingPage from './components/LandingPage.vue'
 import AuthPage from './components/AuthPage.vue'
 import ComplaintsTracker from './components/ComplaintsTracker.vue'
 import RaiseComplaintModal from './components/RaiseComplaintModal.vue'
+import SettingsModal from './components/SettingsModal.vue'
+import { matchVoiceCommand } from './voiceCommands'
+import { t } from './i18n'
 
 const PROTECTED_VIEWS = new Set(['home', 'my-complaints', 'all-complaints'])
 
@@ -150,13 +205,179 @@ const currentView = ref('landing')
 const authNotice = ref('')
 const showRaiseModal = ref(false)
 const modalInitialMode = ref('choose')
-const preferredLang = ref('en')
+const LANG_PREFS_KEY = 'civicvoice_lang_prefs'
+
+function loadLangPrefs() {
+  try {
+    const raw = localStorage.getItem(LANG_PREFS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      return {
+        displayLang: parsed.displayLang === 'te' ? 'te' : 'en',
+        alwaysPrefer: Boolean(parsed.alwaysPrefer),
+        preferredLang: parsed.preferredLang === 'te' ? 'te' : 'en',
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { displayLang: 'en', alwaysPrefer: false, preferredLang: 'en' }
+}
+
+const initialPrefs = loadLangPrefs()
+const showSettingsModal = ref(false)
+const onboardingSettings = ref(false)
+const displayLang = ref(initialPrefs.displayLang)
+const globalAlwaysPrefer = ref(initialPrefs.alwaysPrefer)
+const preferredLang = ref(initialPrefs.preferredLang)
+
+function openSettingsModal(isOnboarding = false) {
+  onboardingSettings.value = Boolean(isOnboarding)
+  showSettingsModal.value = true
+}
+
+function saveGlobalSettings({ displayLang: dLang, alwaysPrefer, preferredLang: vLang }) {
+  if (dLang) displayLang.value = dLang === 'te' ? 'te' : 'en'
+  globalAlwaysPrefer.value = Boolean(alwaysPrefer)
+  preferredLang.value = vLang === 'te' ? 'te' : 'en'
+  localStorage.setItem(
+    LANG_PREFS_KEY,
+    JSON.stringify({
+      displayLang: displayLang.value,
+      alwaysPrefer: globalAlwaysPrefer.value,
+      preferredLang: preferredLang.value,
+    }),
+  )
+  showSettingsModal.value = false
+  onboardingSettings.value = false
+}
 
 const myComplaints = ref([])
 const loadingMyComplaints = ref(false)
 const trackerRef = ref(null)
 
+const globalListening = ref(false)
+const globalFeedback = ref('')
+let globalRec = null
 let activeAudio = null
+let activeBlobUrl = null
+let audioUnlocked = false
+
+function unlockAudio() {
+  if (audioUnlocked) return
+  try {
+    if (!activeAudio) {
+      activeAudio = new Audio()
+    }
+    // Tiny silent WAV to unlock browser autoplay on user gesture
+    activeAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+    activeAudio.volume = 0
+    const p = activeAudio.play()
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        activeAudio.pause()
+        activeAudio.volume = 1
+        audioUnlocked = true
+      }).catch(() => {
+        activeAudio.volume = 1
+      })
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function toggleGlobalCommandMic() {
+  if (globalListening.value) {
+    stopGlobalCommandMic()
+    return
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SpeechRec) {
+    globalFeedback.value = 'Voice commands are not supported in this browser.'
+    return
+  }
+  try {
+    globalRec = new SpeechRec()
+    globalRec.continuous = false
+    globalRec.interimResults = false
+    globalRec.lang = preferredLang.value === 'te' ? 'te-IN' : 'en-IN'
+    globalRec.onresult = (e) => {
+      const spoken = e.results?.[0]?.[0]?.transcript || ''
+      globalListening.value = false
+      executeGlobalVoiceCommand(spoken)
+    }
+    globalRec.onerror = () => {
+      globalListening.value = false
+    }
+    globalRec.onend = () => {
+      globalListening.value = false
+    }
+    globalRec.start()
+    globalListening.value = true
+  } catch {
+    globalListening.value = false
+  }
+}
+
+function stopGlobalCommandMic() {
+  globalListening.value = false
+  if (globalRec) {
+    try {
+      globalRec.stop()
+    } catch {
+      // ignore
+    }
+    globalRec = null
+  }
+}
+
+function executeGlobalVoiceCommand(spoken) {
+  const match = matchVoiceCommand(spoken)
+  if (!match) {
+    globalFeedback.value = `Heard "${spoken}" — try saying "Raise complaint", "Status", "Settings", or "Set Telugu".`
+    return
+  }
+
+  switch (match.action) {
+    case 'open_settings':
+      showSettingsModal.value = true
+      globalFeedback.value = 'Opening Settings.'
+      handleSpeak({ text: 'Opening settings.', language: preferredLang.value })
+      break
+    case 'set_lang_telugu':
+      saveGlobalSettings({ alwaysPrefer: true, preferredLang: 'te' })
+      globalFeedback.value = 'Global language set to Telugu.'
+      handleSpeak({ text: 'భాష తెలుగుకు మార్చబడింది.', language: 'te' })
+      break
+    case 'set_lang_english':
+      saveGlobalSettings({ alwaysPrefer: true, preferredLang: 'en' })
+      globalFeedback.value = 'Global language set to English.'
+      handleSpeak({ text: 'Language set to English.', language: 'en' })
+      break
+    case 'raise_complaint':
+      globalFeedback.value = 'Opening Raise Complaint...'
+      openRaiseModal('voice')
+      break
+    case 'my_complaints':
+      navigateTo('my-complaints')
+      globalFeedback.value = 'Showing your complaints.'
+      handleSpeak({ text: 'Showing your complaints.', language: preferredLang.value })
+      break
+    case 'all_complaints':
+      navigateTo('all-complaints')
+      globalFeedback.value = 'Showing all active complaints.'
+      handleSpeak({ text: 'Showing all active complaints.', language: preferredLang.value })
+      break
+    case 'go_home':
+      navigateTo('home')
+      globalFeedback.value = 'Going to Home.'
+      break
+    case 'logout':
+      handleLogout()
+      break
+  }
+}
 
 const myStats = computed(() => {
   const total = myComplaints.value.length
@@ -205,11 +426,14 @@ function navigateTo(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-function onAuthenticated(user) {
+function onAuthenticated(user, isNewRegistration = false) {
   currentUser.value = user
   authNotice.value = ''
   currentView.value = 'home'
   loadMyComplaints()
+  if (isNewRegistration) {
+    openSettingsModal(true)
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -223,6 +447,7 @@ async function handleLogout() {
 }
 
 function openRaiseModal(mode = 'choose') {
+  unlockAudio()
   modalInitialMode.value = mode
   showRaiseModal.value = true
 }
@@ -247,62 +472,66 @@ function openTrackerFromModal() {
 
 function stopPlayback() {
   if (activeAudio) {
-    activeAudio.pause()
-    activeAudio = null
+    try {
+      activeAudio.pause()
+      activeAudio.currentTime = 0
+    } catch {
+      // ignore
+    }
+  }
+  if (activeBlobUrl) {
+    URL.revokeObjectURL(activeBlobUrl)
+    activeBlobUrl = null
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel()
   }
 }
 
-function fallbackSpeechSynthesis(text, language) {
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      resolve()
-      return
-    }
-    const utter = new SpeechSynthesisUtterance(text)
-    const targetCode = language === 'te' ? 'te-IN' : 'en-IN'
-    utter.lang = targetCode
-    const voices = window.speechSynthesis.getVoices?.() || []
-    const match = voices.find((v) => v.lang?.toLowerCase().startsWith(language === 'te' ? 'te' : 'en-in'))
-      || voices.find((v) => v.lang?.toLowerCase().startsWith(language === 'te' ? 'te' : 'en'))
-    if (match) utter.voice = match
-
-    let done = false
-    const finish = () => {
-      if (!done) {
-        done = true
-        resolve()
-      }
-    }
-    utter.onend = finish
-    utter.onerror = finish
-    // Safety fallback if browser speechSynthesis hangs
-    setTimeout(finish, Math.min(12000, Math.max(2500, text.length * 90)))
-    window.speechSynthesis.speak(utter)
-  })
+function base64ToBlobUrl(b64) {
+  const clean = b64.includes(',') ? b64.split(',')[1] : b64
+  const binary = atob(clean)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  const blob = new Blob([bytes], { type: 'audio/mpeg' })
+  return URL.createObjectURL(blob)
 }
 
 function playBase64Audio(b64, text, language) {
   return new Promise((resolve) => {
-    const src = b64.startsWith('data:') ? b64 : `data:audio/mpeg;base64,${b64}`
-    const audio = new Audio(src)
-    activeAudio = audio
+    if (!activeAudio) {
+      activeAudio = new Audio()
+    }
+    if (activeBlobUrl) {
+      URL.revokeObjectURL(activeBlobUrl)
+      activeBlobUrl = null
+    }
+    let url = ''
+    try {
+      url = base64ToBlobUrl(b64)
+      activeBlobUrl = url
+    } catch {
+      fallbackSpeechSynthesis(text, language).then(resolve)
+      return
+    }
+
+    activeAudio.volume = 1
+    activeAudio.src = url
     let done = false
     const finish = () => {
       if (!done) {
         done = true
-        if (activeAudio === audio) activeAudio = null
         resolve()
       }
     }
-    audio.onended = finish
-    audio.onerror = async () => {
+    activeAudio.onended = finish
+    activeAudio.onerror = async () => {
       await fallbackSpeechSynthesis(text, language)
       finish()
     }
-    audio.play().catch(async () => {
+    activeAudio.play().catch(async () => {
       await fallbackSpeechSynthesis(text, language)
       finish()
     })
@@ -311,6 +540,7 @@ function playBase64Audio(b64, text, language) {
 
 async function handleSpeak({ text, language = 'en', audioBase64 = null }) {
   if (!text) return
+  unlockAudio()
   stopPlayback()
   const lang = language === 'te' ? 'te' : 'en'
   preferredLang.value = lang
@@ -326,8 +556,8 @@ async function handleSpeak({ text, language = 'en', audioBase64 = null }) {
       await playBase64Audio(tts.audio_base64, text, lang)
       return
     }
-  } catch {
-    // fall through
+  } catch (err) {
+    console.warn('TTS fetch failed, using browser fallback:', err)
   }
 
   await fallbackSpeechSynthesis(text, lang)
@@ -420,6 +650,106 @@ onUnmounted(() => {
   font-size: 0.92rem;
   color: var(--text-secondary);
   max-width: 580px;
+}
+
+.voice-cmd-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.cmd-tag {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  color: var(--text-secondary);
+  padding: 0.14rem 0.55rem;
+  border-radius: var(--radius-full);
+  font-weight: 600;
+}
+
+.home-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  flex-wrap: wrap;
+}
+
+.global-mic-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.global-mic-halo {
+  position: absolute;
+  top: -6px;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(253, 224, 71, 0.62) 0%, rgba(245, 158, 11, 0.28) 48%, rgba(245, 158, 11, 0) 74%);
+  pointer-events: none;
+}
+
+.global-mic-btn {
+  position: relative;
+  z-index: 2;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 2.5px solid #fef9c3;
+  background: linear-gradient(145deg, #f59e0b 0%, #d97706 42%, #1e40af 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow:
+    0 10px 24px rgba(245, 158, 11, 0.4),
+    0 0 22px rgba(253, 224, 71, 0.55);
+}
+
+.global-mic-btn:hover {
+  transform: scale(1.06);
+}
+
+.global-mic-btn.active {
+  background: linear-gradient(145deg, #ef4444 0%, #dc2626 100%);
+  border-color: #fecaca;
+  box-shadow: 0 0 0 6px rgba(220, 38, 38, 0.22);
+}
+
+.global-mic-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.global-cmd-toast {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-hover);
+  padding: 0.65rem 1rem;
+  border-radius: 12px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.toast-close {
+  background: none;
+  border: none;
+  font-size: 1.15rem;
+  color: inherit;
+  cursor: pointer;
 }
 
 .btn-raise {
