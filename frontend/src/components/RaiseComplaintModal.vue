@@ -406,6 +406,10 @@
             <div class="c-row"><span>Details</span><strong>{{ form.details || 'None provided' }}</strong></div>
           </div>
 
+          <p v-if="listeningConfirm" class="confirm-voice-hint">
+            Listening... Say <strong>"Yes"</strong> / <strong>"అవును"</strong> to submit, or <strong>"Edit"</strong> / <strong>"కాదు"</strong>.
+          </p>
+
           <div class="confirm-actions">
             <button type="button" class="btn-secondary" :disabled="submitting" @click="editFromConfirm">
               Edit Form
@@ -489,6 +493,7 @@ const micCountdown = ref(false)
 const isListening = ref(false)
 const isProcessing = ref(false)
 const liveTranscript = ref('')
+const listeningConfirm = ref(false)
 
 const form = reactive({
   issueText: '',
@@ -775,11 +780,54 @@ function buildReadAloudText() {
   return `Here is your complaint: ${cat}, routed to ${dept}, at ${form.location}, since ${form.duration}, details: ${details}. Press Confirm and Submit to file this complaint.`
 }
 
-function readComplaintAloud() {
-  props.speakFn({
+async function readComplaintAloud(listenAfter = false) {
+  await props.speakFn({
     text: buildReadAloudText(),
     language: selectedLang.value,
   })
+  if (listenAfter && showConfirmPopup.value && mode.value === 'voice') {
+    startConfirmVoiceListener()
+  }
+}
+
+function startConfirmVoiceListener() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SpeechRec || !showConfirmPopup.value) return
+  try {
+    const rec = new SpeechRec()
+    rec.continuous = false
+    rec.interimResults = false
+    rec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
+    listeningConfirm.value = true
+    rec.onresult = (e) => {
+      const spoken = (e.results?.[0]?.[0]?.transcript || '').toLowerCase()
+      listeningConfirm.value = false
+      if (!showConfirmPopup.value) return
+      if (
+        spoken.includes('yes') ||
+        spoken.includes('submit') ||
+        spoken.includes('confirm') ||
+        spoken.includes('ok') ||
+        spoken.includes('అవును') ||
+        spoken.includes('సరే')
+      ) {
+        submitFinalComplaint()
+      } else if (
+        spoken.includes('no') ||
+        spoken.includes('edit') ||
+        spoken.includes('cancel') ||
+        spoken.includes('కాదు') ||
+        spoken.includes('వద్దు')
+      ) {
+        editFromConfirm()
+      }
+    }
+    rec.onerror = () => { listeningConfirm.value = false }
+    rec.onend = () => { listeningConfirm.value = false }
+    rec.start()
+  } catch {
+    listeningConfirm.value = false
+  }
 }
 
 function openConfirmPopup() {
@@ -794,10 +842,11 @@ function openConfirmPopup() {
     form.department = 'General Civic Cell'
   }
   showConfirmPopup.value = true
-  readComplaintAloud()
+  readComplaintAloud(mode.value === 'voice')
 }
 
 function editFromConfirm() {
+  listeningConfirm.value = false
   props.stopSpeakFn()
   showConfirmPopup.value = false
 }
@@ -1603,6 +1652,15 @@ onUnmounted(() => {
 .c-row strong {
   color: var(--text-primary);
   text-align: right;
+}
+
+.confirm-voice-hint {
+  font-size: 0.82rem;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 0.5rem 0.75rem;
+  border-radius: 9px;
+  text-align: center;
 }
 
 .confirm-actions {

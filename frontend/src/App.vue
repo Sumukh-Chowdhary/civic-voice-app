@@ -105,7 +105,8 @@
         v-if="currentView === 'my-complaints' || currentView === 'all-complaints'"
         ref="trackerRef"
         :scope="currentView === 'my-complaints' ? 'mine' : 'active'"
-        @ask-status-voice="openRaiseModal('voice')"
+        :initial-lang="preferredLang"
+        :speak-fn="handleSpeak"
       />
     </main>
 
