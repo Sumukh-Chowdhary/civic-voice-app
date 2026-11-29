@@ -24,7 +24,7 @@
           :class="{ active: currentView === 'home' }"
           @click="$emit('navigate', 'home')"
         >
-          Home
+          {{ t(displayLang, 'navHome') }}
         </button>
         <button
           type="button"
@@ -32,7 +32,7 @@
           :class="{ active: currentView === 'my-complaints' }"
           @click="$emit('navigate', 'my-complaints')"
         >
-          My Complaints
+          {{ t(displayLang, 'navMyComplaints') }}
         </button>
         <button
           type="button"
@@ -40,7 +40,7 @@
           :class="{ active: currentView === 'all-complaints' }"
           @click="$emit('navigate', 'all-complaints')"
         >
-          All Active Complaints
+          {{ t(displayLang, 'navAllActive') }}
         </button>
       </nav>
 
@@ -86,11 +86,15 @@
           </div>
 
           <div class="dropdown-meta">
-            <div><span>Role:</span> Normal Citizen</div>
+            <div><span>Role:</span> {{ t(displayLang, 'roleCitizen') }}</div>
           </div>
 
+          <button type="button" class="dropdown-item" role="menuitem" @click="onSettings">
+            {{ t(displayLang, 'navSettings') }}
+          </button>
+
           <button type="button" class="dropdown-logout" role="menuitem" @click="onLogout">
-            Logout
+            {{ t(displayLang, 'navLogout') }}
           </button>
         </div>
       </div>
@@ -100,13 +104,15 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { t } from '../i18n'
 
 const props = defineProps({
   user: { type: Object, default: null },
   currentView: { type: String, default: 'landing' },
+  displayLang: { type: String, default: 'en' },
 })
 
-const emit = defineEmits(['navigate', 'logout'])
+const emit = defineEmits(['navigate', 'open-settings', 'logout'])
 
 const menuOpen = ref(false)
 const profileWrapRef = ref(null)
@@ -120,6 +126,11 @@ const firstName = computed(() => {
   const n = props.user?.name || 'Profile'
   return n.trim().split(/\s+/)[0]
 })
+
+function onSettings() {
+  menuOpen.value = false
+  emit('open-settings')
+}
 
 function onLogout() {
   menuOpen.value = false
@@ -377,6 +388,24 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 .dropdown-meta span {
   font-weight: 700;
   color: var(--text-primary);
+}
+
+.dropdown-item {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dropdown-item:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
 }
 
 .dropdown-logout {

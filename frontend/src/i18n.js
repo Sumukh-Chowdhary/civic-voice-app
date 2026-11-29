@@ -1,0 +1,51 @@
+export const UI_TEXT = {
+  en: {
+    navHome: 'Home',
+    navMyComplaints: 'My Complaints',
+    navAllActive: 'All Active Complaints',
+    navSettings: 'Settings',
+    navLogout: 'Logout',
+    roleCitizen: 'Normal Citizen',
+    welcome: 'Welcome,',
+    homeSub: 'Speak in Telugu or English to raise a civic complaint, or use the Global Voice Assistant for instant commands.',
+    trySaying: 'Try saying:',
+    voiceCommand: 'Voice Command',
+    listening: 'Listening...',
+    raiseComplaint: 'Raise Complaint',
+    statTotal: 'My Total Complaints',
+    statActive: 'Active / In Progress',
+    statResolved: 'Resolved',
+    recentTitle: 'My Recent Complaints',
+    recentSub: 'Track the status of issues you have reported.',
+    viewAll: 'View all →',
+    loadingComplaints: 'Loading your complaints...',
+    noComplaints: 'You have not raised any complaints yet. Click Raise Complaint above to get started.',
+  },
+  te: {
+    navHome: 'హోమ్',
+    navMyComplaints: 'నా ఫిర్యాదులు',
+    navAllActive: 'అన్ని యాక్టివ్ ఫిర్యాదులు',
+    navSettings: 'సెట్టింగ్స్',
+    navLogout: 'లాగ్ అవుట్',
+    roleCitizen: 'సాధారణ పౌరుడు',
+    welcome: 'స్వాగతం,',
+    homeSub: 'తెలుగు లేదా ఇంగ్లీషులో మాట్లాడి పౌర ఫిర్యాదు చేయండి, లేదా గ్లోబల్ వాయిస్ అసిస్టెంట్ వాడండి.',
+    trySaying: 'ఇలా చెప్పండి:',
+    voiceCommand: 'వాయిస్ కమాండ్',
+    listening: 'వింటోంది...',
+    raiseComplaint: 'ఫిర్యాదు చేయండి',
+    statTotal: 'నా మొత్తం ఫిర్యాదులు',
+    statActive: 'యాక్టివ్ / పురోగతిలో',
+    statResolved: 'పరిష్కరించబడినవి',
+    recentTitle: 'నా ఇటీవలి ఫిర్యాదులు',
+    recentSub: 'మీరు చేసిన ఫిర్యాదుల స్థితిని ఇక్కడ చూడండి.',
+    viewAll: 'అన్నీ చూడండి →',
+    loadingComplaints: 'మీ ఫిర్యాదులు లోడ్ అవుతున్నాయి...',
+    noComplaints: 'మీరు ఇంకా ఏ ఫిర్యాదు చేయలేదు. ప్రారంభించడానికి పైన "ఫిర్యాదు చేయండి" నొక్కండి.',
+  },
+}
+
+export function t(lang, key) {
+  const dict = UI_TEXT[lang === 'te' ? 'te' : 'en']
+  return dict[key] || UI_TEXT.en[key] || key
+}

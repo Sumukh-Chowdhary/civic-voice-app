@@ -511,19 +511,26 @@ def test_register_and_login_with_mobile_and_email(anon_client):
 
 
 def test_register_and_login_edge_cases(anon_client):
-    # Invalid identifier
+    # Invalid 9-digit and 11-digit mobile numbers -> 400
     r1 = anon_client.post(
         "/api/auth/register",
-        json={"name": "Sita", "identifier": "12345", "password": "password1"},
+        json={"name": "Sita", "identifier": "123456789", "password": ""},
     )
     assert r1.status_code == 400
 
-    # Short password
-    r2 = anon_client.post(
+    r1b = anon_client.post(
         "/api/auth/register",
-        json={"name": "Sita", "identifier": "sita@example.com", "password": "123"},
+        json={"name": "Sita", "identifier": "12345678901", "password": ""},
     )
-    assert r2.status_code == 400
+    assert r1b.status_code == 400
+
+    # Leading 0 on 11-digit mobile is normalized to 10 digits
+    r_zero = anon_client.post(
+        "/api/auth/register",
+        json={"name": "Zero Lead", "identifier": "09123456789", "password": ""},
+    )
+    assert r_zero.status_code == 201
+    assert r_zero.get_json()["user"]["mobile"] == "9123456789"
 
     # Password mismatch
     r3 = anon_client.post(
@@ -548,10 +555,10 @@ def test_register_and_login_edge_cases(anon_client):
     )
     assert bad.status_code == 401
 
-    # Seeded Sumukh account login works
+    # Seeded Sumukh account login works (10-digit mobile)
     sumukh = anon_client.post(
         "/api/auth/login",
-        json={"identifier": "738245222", "password": "vmts2006"},
+        json={"identifier": "7382452220", "password": "vmts2006"},
     )
     assert sumukh.status_code == 200
     assert sumukh.get_json()["user"]["name"] == "Sumukh"
@@ -625,8 +632,36 @@ def test_telugu_flow_and_direct_form_apis(client):
     assert ex.status_code == 200
     ex_data = ex.get_json()
     assert ex_data["category"] == "Garbage Collection"
+    assert ex_data["issue_valid"] is True
     assert "MG Road" in (ex_data["location"] or "")
+    assert ex_data["location_valid"] is True
     assert "4 days" in (ex_data["duration"] or "")
+    assert ex_data["duration_valid"] is True
+
+    # Vague / random inputs must be rejected
+    bad_issue = client.post(
+        "/api/voice/extract-fields",
+        json={"text": "hello testing something random", "language": "en"},
+    ).get_json()
+    assert bad_issue["issue_valid"] is False
+
+    bad_loc = client.post(
+        "/api/voice/extract-fields",
+        json={"text": "my home", "language": "en"},
+    ).get_json()
+    assert bad_loc["location_valid"] is False
+
+    bad_loc_te = client.post(
+        "/api/voice/extract-fields",
+        json={"text": "మా ఇల్లు", "language": "te"},
+    ).get_json()
+    assert bad_loc_te["location_valid"] is False
+
+    bad_dur = client.post(
+        "/api/voice/extract-fields",
+        json={"text": "random words", "language": "en"},
+    ).get_json()
+    assert bad_dur["duration_valid"] is False
 
     direct = client.post(
         "/api/complaints/direct",

@@ -58,9 +58,13 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     email TEXT UNIQUE,
     mobile TEXT UNIQUE,
-    password_hash TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'citizen',
-    created_at TEXT NOT NULL
+    display_lang TEXT NOT NULL DEFAULT 'en',
+    voice_langs_json TEXT NOT NULL DEFAULT '["en"]',
+    global_voice_lang INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -82,11 +86,14 @@ CREATE TABLE IF NOT EXISTS complaints (
     language TEXT NOT NULL DEFAULT 'en',
     status TEXT NOT NULL DEFAULT 'Submitted',
     user_id INTEGER,
-    created_at TEXT NOT NULL
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
+    user_id INTEGER,
     stage TEXT NOT NULL DEFAULT 'START',
     language TEXT NOT NULL DEFAULT 'en',
     draft_json TEXT NOT NULL DEFAULT '{}',
@@ -151,32 +158,48 @@ def _utcnow():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _ensure_columns(conn, table, col_defs):
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for col, ddl in col_defs.items():
+        if col not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db():
-    """Create schema and seed demo complaints if the table is empty."""
+    """Create schema, apply flexible migrations, and seed demo records."""
     with _lock, _connect() as conn:
         conn.executescript(SCHEMA)
-        cols = {
-            r["name"]
-            for r in conn.execute("PRAGMA table_info(complaints)").fetchall()
-        }
-        if "user_id" not in cols:
-            conn.execute("ALTER TABLE complaints ADD COLUMN user_id INTEGER")
-        # Ensure default citizen user Sumukh exists
+        _ensure_columns(conn, "users", {
+            "display_lang": "TEXT NOT NULL DEFAULT 'en'",
+            "voice_langs_json": "TEXT NOT NULL DEFAULT '[\"en\"]'",
+            "global_voice_lang": "INTEGER NOT NULL DEFAULT 0",
+            "updated_at": "TEXT NOT NULL DEFAULT ''",
+        })
+        _ensure_columns(conn, "complaints", {
+            "user_id": "INTEGER",
+            "meta_json": "TEXT NOT NULL DEFAULT '{}'",
+            "updated_at": "TEXT NOT NULL DEFAULT ''",
+        })
+        _ensure_columns(conn, "sessions", {
+            "user_id": "INTEGER",
+        })
+        now = _utcnow()
+        # Ensure default citizen user Sumukh exists (10-digit mobile)
         existing_sumukh = conn.execute(
-            "SELECT id FROM users WHERE mobile = ?", ("738245222",)
+            "SELECT id FROM users WHERE mobile = ?", ("7382452220",)
         ).fetchone()
         if not existing_sumukh:
             conn.execute(
                 """
-                INSERT INTO users (name, email, mobile, password_hash, role, created_at)
-                VALUES (?, ?, ?, ?, 'citizen', ?)
+                INSERT INTO users (name, email, mobile, password_hash, role, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'citizen', ?, ?)
                 """,
-                ("Sumukh", None, "738245222", "vmts2006", _utcnow()),
+                ("Sumukh", None, "7382452220", "vmts2006", now, now),
             )
         else:
             conn.execute(
-                "UPDATE users SET name = ?, password_hash = ? WHERE mobile = ?",
-                ("Sumukh", "vmts2006", "738245222"),
+                "UPDATE users SET name = ?, password_hash = ?, updated_at = ? WHERE mobile = ?",
+                ("Sumukh", "vmts2006", now, "7382452220"),
             )
         count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if count == 0:
@@ -408,20 +431,29 @@ def reset_session(session_id):
 # --------------------------------------------------------------------------
 
 def _user_row_to_dict(row):
+    keys = row.keys() if hasattr(row, "keys") else []
+    try:
+        voice_langs = json.loads(row["voice_langs_json"]) if "voice_langs_json" in keys else ["en"]
+    except (ValueError, TypeError):
+        voice_langs = ["en"]
     return {
         "id": row["id"],
         "name": row["name"],
         "email": row["email"],
         "mobile": row["mobile"],
         "role": row["role"],
+        "display_lang": row["display_lang"] if "display_lang" in keys else "en",
+        "voice_langs": voice_langs,
+        "global_voice_lang": bool(row["global_voice_lang"]) if "global_voice_lang" in keys else False,
         "created_at": row["created_at"],
     }
 
 
-def create_user(name, password_hash, email=None, mobile=None):
-    """Register a normal citizen user with email and/or mobile."""
+def create_user(name, password_hash="", email=None, mobile=None):
+    """Register a normal citizen user with unique email and/or 10-digit mobile."""
     if not email and not mobile:
-        raise ValueError("Either email or mobile number is required.")
+        raise ValueError("Either a 10-digit mobile number or an email address is required.")
+    now = _utcnow()
     with _lock, _connect() as conn:
         if email:
             existing = conn.execute(
@@ -435,14 +467,18 @@ def create_user(name, password_hash, email=None, mobile=None):
             ).fetchone()
             if existing:
                 raise FileExistsError("An account with this mobile number already exists.")
-        cur = conn.execute(
-            """
-            INSERT INTO users (name, email, mobile, password_hash, role, created_at)
-            VALUES (?, ?, ?, ?, 'citizen', ?)
-            """,
-            (name, email, mobile, password_hash, _utcnow()),
-        )
-        conn.commit()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO users (name, email, mobile, password_hash, role, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'citizen', ?, ?)
+                """,
+                (name, email, mobile, password_hash or "", now, now),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise FileExistsError("An account with this email or mobile already exists.") from exc
         row = conn.execute(
             "SELECT * FROM users WHERE id = ?", (cur.lastrowid,)
         ).fetchone()

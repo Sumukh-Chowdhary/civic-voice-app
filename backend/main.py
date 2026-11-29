@@ -970,10 +970,10 @@ _MOBILE_STRIP_RE = re.compile(r"[\s\-()]+")
 
 
 def _parse_identifier(raw):
-    """Parse an email or 10-digit mobile number -> (kind, normalized_value)."""
+    """Parse an email or strict 10-digit mobile number -> (kind, normalized_value)."""
     val = (raw or "").strip()
     if not val:
-        raise ValueError("Mobile number or email is required.")
+        raise ValueError("A 10-digit mobile number or email address is required.")
     if "@" in val:
         email = val.lower()
         if not _EMAIL_RE.match(email):
@@ -984,8 +984,10 @@ def _parse_identifier(raw):
         digits = digits[1:]
     if digits.startswith("91") and len(digits) == 12:
         digits = digits[2:]
-    if not re.fullmatch(r"\d{9,12}", digits):
-        raise ValueError("Please enter a valid mobile number (9-12 digits) or email address.")
+    if digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not re.fullmatch(r"\d{10}", digits):
+        raise ValueError("Please enter a valid 10-digit mobile number or email address.")
     return "mobile", digits
 
 
@@ -1024,8 +1026,7 @@ def auth_register():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    if len(password) < 6:
-        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    # Flexible password rules for prototype (no length/complexity restriction)
     if confirm_password is not None and str(confirm_password) != password:
         return jsonify({"error": "Passwords do not match."}), 400
 
@@ -1055,8 +1056,8 @@ def auth_login():
         or ""
     )
     password = str(payload.get("password") or "")
-    if not str(raw_identifier).strip() or not password:
-        return jsonify({"error": "Mobile/email and password are required."}), 400
+    if not str(raw_identifier).strip():
+        return jsonify({"error": "10-digit mobile number or email is required."}), 400
 
     try:
         kind, normalized = _parse_identifier(str(raw_identifier))
@@ -1251,9 +1252,68 @@ def session_reset():
     return jsonify({"status": "ok", "session_id": session_id, "stage": "START"})
 
 
+_VAGUE_LOCATIONS = {
+    "home", "my home", "our home", "house", "my house", "our house",
+    "street", "my street", "our street", "the street",
+    "road", "my road", "the road", "lane", "my lane",
+    "area", "my area", "our area", "place", "location", "address",
+    "here", "there", "nearby", "outside", "inside", "front", "back",
+    "colony", "my colony", "our colony", "ward", "city", "town", "village",
+    "yes", "no", "ok", "okay", "hello", "hi", "test", "testing",
+    "ఇల్లు", "మా ఇల్లు", "నా ఇల్లు", "ఇంటి దగ్గర", "మా ఇంటి దగ్గర",
+    "వీధి", "మా వీధి", "రోడ్డు", "ఇక్కడ", "అక్కడ", "కాలనీ", "మా కాలనీ",
+}
+
+
+def validate_location_input(raw_text, extracted_loc, lang="en"):
+    """Ensure location has a concrete name/landmark, not vague words like 'home' or 'street'."""
+    candidate = (extracted_loc or clean_location_reply(raw_text) or "").strip()
+    norm = _normalized(candidate)
+    raw_norm = _normalized(raw_text)
+    if (
+        not candidate
+        or len(norm) < 3
+        or norm in _VAGUE_LOCATIONS
+        or raw_norm in _VAGUE_LOCATIONS
+        or _is_nothing(candidate)
+    ):
+        err = (
+            "దయచేసి ఖచ్చితమైన వీధి పేరు, కాలనీ పేరు, వార్డు నంబర్ లేదా దగ్గరి ల్యాండ్‌మార్క్ చెప్పండి (కేవలం 'ఇల్లు' లేదా 'వీధి' కాదు)."
+            if lang == "te"
+            else "Please give a specific street name, colony, ward number, or landmark — not just 'home' or 'street'."
+        )
+        return None, False, err
+    return candidate, True, None
+
+
+_DURATION_HINT_RE = re.compile(
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"ఒక|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది|పది|"
+    r"yesterday|today|morning|evening|night|week|month|year|hour|day|days|since|last|"
+    r"ninna|roju|rojulu|vaaram|నిన్న|ఈరోజు|ఇవాళ|రోజు|రోజులు|వారం|నెల|గంట)",
+    re.IGNORECASE,
+)
+
+
+def validate_duration_input(raw_text, extracted_dur, lang="en"):
+    """Ensure duration actually describes a time span or starting point."""
+    candidate = (extracted_dur or "").strip()
+    if not candidate and raw_text and not _is_nothing(raw_text) and not _matches_any(raw_text, DENY_WORDS):
+        if _DURATION_HINT_RE.search(raw_text):
+            candidate = raw_text.strip()
+    if not candidate or _is_nothing(candidate):
+        err = (
+            "దయచేసి ఈ సమస్య ఎప్పటి నుండి ఉందో చెప్పండి — ఉదాహరణకు '4 రోజులు' లేదా 'నిన్నటి నుండి'."
+            if lang == "te"
+            else "Please say how long this has been happening, such as '4 days' or 'since yesterday'."
+        )
+        return None, False, err
+    return candidate, True, None
+
+
 @app.route("/api/voice/extract-fields", methods=["POST"])
 def voice_extract_fields():
-    """Extract structured form fields from spoken/typed text (no LLM call)."""
+    """Extract & strictly validate form fields from spoken/typed text (no LLM call)."""
     _, err = _require_auth()
     if err:
         return err
@@ -1261,17 +1321,36 @@ def voice_extract_fields():
     text = str(payload.get("text") or "").strip()
     language_hint = str(payload.get("language") or "auto").strip() or "auto"
     detected_language = detect_language(text, requested=language_hint, fallback="en")
+    lang_for_err = "te" if (language_hint == "te" or detected_language == "te") else "en"
+
     category = classify_category(text)
     department = db.CATEGORIES.get(category) if category else None
-    location = extract_location(text)
-    duration = extract_duration(text)
+    issue_valid = bool(category)
+    issue_error = None if issue_valid else (
+        "దయచేసి చెత్త, డ్రైనేజీ, రోడ్డు, వీధి దీపం లేదా నీటి సరఫరా వంటి పౌర సమస్యను చెప్పండి."
+        if lang_for_err == "te"
+        else "Please describe a civic issue such as garbage, drainage, damaged road, broken streetlight, or water supply."
+    )
+
+    raw_loc = extract_location(text)
+    loc_val, loc_valid, loc_error = validate_location_input(text, raw_loc, lang_for_err)
+
+    raw_dur = extract_duration(text)
+    dur_val, dur_valid, dur_error = validate_duration_input(text, raw_dur, lang_for_err)
+
     return jsonify({
         "transcript": text,
         "detected_language": detected_language,
         "category": category,
         "department": department,
-        "location": location,
-        "duration": duration,
+        "issue_valid": issue_valid,
+        "issue_error": issue_error,
+        "location": loc_val,
+        "location_valid": loc_valid,
+        "location_error": loc_error,
+        "duration": dur_val,
+        "duration_valid": dur_valid,
+        "duration_error": dur_error,
         "is_nothing": _is_nothing(text),
     })
 
