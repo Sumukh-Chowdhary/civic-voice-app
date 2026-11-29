@@ -134,6 +134,38 @@ export async function fetchTtsAudio({ text, language = 'en' }) {
   return parseJson(res)
 }
 
+export async function extractVoiceFields({ text, language = 'auto' }) {
+  const res = await fetch(`${API_BASE}/api/voice/extract-fields`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ text, language }),
+  })
+  return parseJson(res)
+}
+
+export async function createDirectComplaint({
+  category,
+  issueText,
+  location,
+  duration,
+  details,
+  language = 'en',
+}) {
+  const res = await fetch(`${API_BASE}/api/complaints/direct`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      category,
+      issue_text: issueText,
+      location,
+      duration,
+      details,
+      language,
+    }),
+  })
+  return parseJson(res)
+}
+
 export async function fetchComplaints(scope = 'all') {
   const res = await fetch(`${API_BASE}/api/complaints?scope=${encodeURIComponent(scope)}`, {
     headers: authHeaders(),

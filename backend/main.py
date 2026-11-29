@@ -19,7 +19,6 @@ import uuid
 import requests
 from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
-from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -64,7 +63,6 @@ except ImportError:
 
 TTS_VOICES = {
     "te": "te-IN-ShrutiNeural",
-    "hi": "hi-IN-SwaraNeural",
     "en": "en-IN-NeerjaNeural",
     "default": "en-IN-NeerjaNeural",
 }
@@ -258,14 +256,12 @@ def _is_nothing(text):
 
 def detect_language(text, requested="auto", fallback="en"):
     requested = (requested or "auto").strip().lower()
-    if requested in ("te", "hi", "en"):
+    if requested in ("te", "en"):
         return requested
     text = text or ""
     if TE_SCRIPT.search(text):
         return "te"
-    if HI_SCRIPT.search(text):
-        return "hi"
-    return fallback if fallback in ("te", "hi", "en") else "en"
+    return fallback if fallback in ("te", "en") else "en"
 
 
 def normalize_category(value):
@@ -663,83 +659,68 @@ def _set_category(draft, category):
 
 
 def _msg(lang, key, **kw):
-    """Return localized bot response in Telugu (te), Hindi (hi), or English (en)."""
-    l = lang if lang in ("te", "hi") else "en"
+    """Return localized bot response in Telugu (te) or English (en)."""
+    l = "te" if lang == "te" else "en"
     templates = {
         "unclear": {
-            "en": "Sorry, I didn't understand. Please repeat clearly in Telugu, Hindi, or English.",
-            "te": "క్షమించండి, నాకు అర్థం కాలేదు. దయచేసి తెలుగు, హిందీ లేదా ఇంగ్లీషులో స్పష్టంగా చెప్పండి.",
-            "hi": "क्षमा करें, मैं समझ नहीं पाया। कृपया तेलुगु, हिंदी या अंग्रेज़ी में स्पष्ट रूप से बताएं।",
+            "en": "Sorry, I didn't understand. Please repeat clearly in Telugu or English.",
+            "te": "క్షమించండి, నాకు అర్థం కాలేదు. దయచేసి తెలుగు లేదా ఇంగ్లీషులో స్పష్టంగా చెప్పండి.",
         },
         "ask_location": {
             "en": "I understand. Where is this happening? Please tell me the street, ward, or landmark.",
             "te": "అర్థమైంది. ఈ సమస్య ఎక్కడ ఉంది? దయచేసి వీధి పేరు, వార్డు లేదా దగ్గరి ల్యాండ్‌మార్క్ చెప్పండి.",
-            "hi": "समझ गया। यह समस्या कहाँ हो रही है? कृपया गली, वार्ड या पास का कोई लैंडमार्क बताएं।",
         },
         "ask_duration": {
             "en": "How long has this problem been going on? For example, '4 days' or 'since yesterday'.",
             "te": "ఈ సమస్య ఎప్పటి నుండి ఉంది? ఉదాహరణకు '4 రోజులు' లేదా 'నిన్నటి నుండి' అని చెప్పండి.",
-            "hi": "यह समस्या कितने समय से है? उदाहरण के लिए '4 दिन' या 'कल से' बताएं।",
         },
         "ask_details": {
             "en": "Would you like to add any additional details? If not, say 'no'.",
             "te": "మీరు ఇంకేమైనా అదనపు వివరాలు చెప్పాలనుకుంటున్నారా? లేకపోతే 'లేదు' అని చెప్పండి.",
-            "hi": "क्या आप कोई अतिरिक्त जानकारी जोड़ना चाहते हैं? यदि नहीं, तो 'नहीं' कहें।",
         },
         "confirm_issue": {
             "en": "I understand. You are reporting a {category} problem. Is that correct?",
             "te": "అర్థమైంది. మీరు {category} సమస్యను నివేదిస్తున్నారు. ఇది సరైనదేనా?",
-            "hi": "समझ गया। आप {category} की समस्या दर्ज कर रहे हैं। क्या यह सही है?",
         },
         "confirm_issue_retry": {
             "en": "Sorry, just to confirm: you are reporting a {category} problem. Is that correct? Please say yes or no.",
             "te": "దయచేసి నిర్ధారించండి: మీరు {category} సమస్యను నివేదిస్తున్నారా? అవును లేదా కాదు అని చెప్పండి.",
-            "hi": "कृपया पुष्टि करें: क्या आप {category} की समस्या दर्ज कर रहे हैं? हाँ या नहीं कहें।",
         },
         "deny_issue": {
             "en": "No problem. Please tell me what issue you are facing, for example garbage, blocked drainage, damaged road, broken streetlight, or water supply.",
             "te": "పర్వాలేదు. దయచేసి మీ సమస్య ఏమిటో చెప్పండి — ఉదాహరణకు చెత్త, డ్రైనేజీ, రోడ్డు, వీధి దీపం లేదా నీటి సరఫరా.",
-            "hi": "कोई बात नहीं। कृपया बताएं कि आपको क्या समस्या है — जैसे कचरा, नाली, सड़क, स्ट्रीट लाइट या पानी की सप्लाई।",
         },
         "need_location": {
             "en": "I still need the location. Please tell me the street name, ward number, or a nearby landmark.",
             "te": "దయచేసి లొకేషన్ చెప్పండి — వీధి పేరు, వార్డు నంబర్ లేదా దగ్గరి ల్యాండ్‌మార్క్.",
-            "hi": "मुझे अभी भी स्थान की जानकारी चाहिए। कृपया गली का नाम, वार्ड नंबर या पास का लैंडमार्क बताएं।",
         },
         "need_duration": {
             "en": "I still need to know how long this has been happening. For example, '4 days', 'since yesterday', or '2 weeks'.",
             "te": "ఈ సమస్య ఎప్పటి నుండి ఉందో చెప్పండి. ఉదాహరణకు '4 రోజులు' లేదా 'నిన్నటి నుండి'.",
-            "hi": "कृपया बताएं यह समस्या कब से है। उदाहरण के लिए '4 दिन', 'कल से', या '2 हफ्ते'।",
         },
         "confirm_submit_retry": {
             "en": "Sorry, just to confirm: would you like to submit this complaint? Please say yes or no.",
             "te": "దయచేసి నిర్ధారించండి: ఈ ఫిర్యాదును సమర్పించాలా? అవును లేదా కాదు అని చెప్పండి.",
-            "hi": "कृपया पुष्टि करें: क्या आप यह शिकायत दर्ज करना चाहते हैं? हाँ या नहीं कहें।",
         },
         "deny_submit": {
             "en": "No problem, nothing was submitted. Please tell me what issue you would like to report.",
             "te": "పర్వాలేదు, ఫిర్యాదు సమర్పించబడలేదు. మీరు ఏ సమస్యను నివేదించాలనుకుంటున్నారో చెప్పండి.",
-            "hi": "कोई बात नहीं, शिकायत दर्ज नहीं की गई। कृपया बताएं आप क्या समस्या दर्ज करना चाहते हैं।",
         },
         "status_not_found": {
             "en": "I couldn't find any complaint matching that reference. You can check your reference number, or tell me about a new issue.",
             "te": "ఆ రిఫరెన్స్ నంబర్‌తో ఫిర్యాదు ఏదీ దొరకలేదు. దయచేసి నంబర్‌ను తనిఖీ చేయండి లేదా కొత్త సమస్యను చెప్పండి.",
-            "hi": "उस संदर्भ संख्या से कोई शिकायत नहीं मिली। कृपया नंबर जांचें या नई समस्या बताएं।",
         },
         "status_found": {
             "en": "Complaint {reference_id} ({category} at {location}) status is '{status}', handled by {department}. You can ask for updates anytime, or report a new issue.",
             "te": "ఫిర్యాదు {reference_id} ({category} - {location}) ప్రస్తుత స్థితి '{status}', విభాగం: {department}. మీరు ఎప్పుడైనా స్థితిని అడగవచ్చు.",
-            "hi": "शिकायत {reference_id} ({category}, {location}) की स्थिति '{status}' है, विभाग: {department}। आप कभी भी अपडेट पूछ सकते हैं।",
         },
         "summary": {
             "en": "Here is your complaint summary:\n- Category: {category}\n- Department: {department}\n- Location: {location}\n- Duration: {duration}\n- Details: {details}\nWould you like to submit this complaint?",
             "te": "మీ ఫిర్యాదు వివరాలు:\n- వర్గం: {category}\n- విభాగం: {department}\n- ప్రదేశం: {location}\n- వ్యవధి: {duration}\n- వివరాలు: {details}\nఈ ఫిర్యాదును సమర్పించాలా?",
-            "hi": "आपकी शिकायत का सारांश:\n- श्रेणी: {category}\n- विभाग: {department}\n- स्थान: {location}\n- अवधि: {duration}\n- विवरण: {details}\nक्या आप यह शिकायत दर्ज करना चाहते हैं?",
         },
         "submitted": {
             "en": "Complaint submitted! Your reference number is {reference_id}. It has been routed to {department}. You can check status anytime by saying 'status' or by quoting {reference_id}. To report another issue, just start speaking.",
             "te": "ఫిర్యాదు సమర్పించబడింది! మీ రిఫరెన్స్ నంబర్ {reference_id}. ఇది {department} కు పంపబడింది. మీరు ఎప్పుడైనా స్థితిని తనిఖీ చేయవచ్చు.",
-            "hi": "शिकायत दर्ज हो गई है! आपकी संदर्भ संख्या {reference_id} है। इसे {department} को भेज दिया गया है। आप कभी भी स्थिति जांच सकते हैं।",
         },
     }
     return templates[key][l].format(**kw)
@@ -1003,8 +984,8 @@ def _parse_identifier(raw):
         digits = digits[1:]
     if digits.startswith("91") and len(digits) == 12:
         digits = digits[2:]
-    if not re.fullmatch(r"\d{10}", digits):
-        raise ValueError("Please enter a valid 10-digit mobile number or email address.")
+    if not re.fullmatch(r"\d{9,12}", digits):
+        raise ValueError("Please enter a valid mobile number (9-12 digits) or email address.")
     return "mobile", digits
 
 
@@ -1048,11 +1029,10 @@ def auth_register():
     if confirm_password is not None and str(confirm_password) != password:
         return jsonify({"error": "Passwords do not match."}), 400
 
-    password_hash = generate_password_hash(password)
     try:
         user = db.create_user(
             name=name,
-            password_hash=password_hash,
+            password_hash=password,
             email=normalized if kind == "email" else None,
             mobile=normalized if kind == "mobile" else None,
         )
@@ -1084,7 +1064,7 @@ def auth_login():
         return jsonify({"error": str(exc)}), 400
 
     user_row = db.find_user_by_identifier(kind, normalized)
-    if not user_row or not check_password_hash(user_row["password_hash"], password):
+    if not user_row or user_row["password_hash"] != password:
         return jsonify({"error": "Invalid mobile/email or password."}), 401
 
     user = {
@@ -1181,7 +1161,7 @@ def chat_voice():
         fallback=(detected or session.get("language") or "en"),
     )
     if (language_hint == "auto" and isinstance(detected, str)
-            and detected.lower() in ("te", "hi", "en")):
+            and detected.lower() in ("te", "en")):
         detected_language = detected.lower()
     session["language"] = detected_language
 
@@ -1269,6 +1249,81 @@ def session_reset():
         return jsonify({"error": "session_id is required"}), 400
     db.reset_session(session_id)
     return jsonify({"status": "ok", "session_id": session_id, "stage": "START"})
+
+
+@app.route("/api/voice/extract-fields", methods=["POST"])
+def voice_extract_fields():
+    """Extract structured form fields from spoken/typed text (no LLM call)."""
+    _, err = _require_auth()
+    if err:
+        return err
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    language_hint = str(payload.get("language") or "auto").strip() or "auto"
+    detected_language = detect_language(text, requested=language_hint, fallback="en")
+    category = classify_category(text)
+    department = db.CATEGORIES.get(category) if category else None
+    location = extract_location(text)
+    duration = extract_duration(text)
+    return jsonify({
+        "transcript": text,
+        "detected_language": detected_language,
+        "category": category,
+        "department": department,
+        "location": location,
+        "duration": duration,
+        "is_nothing": _is_nothing(text),
+    })
+
+
+@app.route("/api/complaints/direct", methods=["POST"])
+def complaints_create_direct():
+    """Create a complaint directly from the Voice-Guided or Manual Smart Form."""
+    user, err = _require_auth()
+    if err:
+        return err
+    payload = request.get_json(silent=True) or {}
+    raw_category = str(payload.get("category") or "").strip()
+    issue_text = str(payload.get("issue_text") or "").strip()
+    location = str(payload.get("location") or "").strip()
+    duration = str(payload.get("duration") or "").strip()
+    details = str(payload.get("details") or "").strip() or "None provided"
+    language = detect_language(
+        issue_text or details,
+        requested=str(payload.get("language") or "en"),
+        fallback="en",
+    )
+
+    category = (
+        normalize_category(raw_category)
+        or classify_category(issue_text)
+        or (issue_text and "Other")
+    )
+    if not category:
+        return jsonify({"error": "Please describe or select the civic issue."}), 400
+    if not location:
+        return jsonify({"error": "Please provide the location."}), 400
+    if not duration:
+        return jsonify({"error": "Please provide how long this issue has been happening."}), 400
+
+    department = db.CATEGORIES.get(category, db.CATEGORIES["Other"])
+    complaint = db.create_complaint(
+        category=category,
+        department=department,
+        location=location,
+        duration=duration,
+        details=details,
+        language=language,
+        status="Submitted",
+        user_id=user["id"],
+    )
+    spoken = _submitted_message(complaint, language)
+    audio_b64 = call_voice_service_speak(spoken, language)
+    return jsonify({
+        "complaint": complaint,
+        "spoken_text": spoken,
+        "audio_base64": audio_b64,
+    }), 201
 
 
 @app.route("/api/complaints", methods=["GET"])

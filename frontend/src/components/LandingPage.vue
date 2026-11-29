@@ -14,7 +14,7 @@
           </h1>
 
           <p class="hero-subtitle">
-            Report garbage accumulation, blocked drainage, damaged roads, broken streetlights, or water supply issues simply by speaking in Telugu, Hindi, English, or mixed speech — no long forms required.
+            Report garbage accumulation, blocked drainage, damaged roads, broken streetlights, or water supply issues simply by speaking in Telugu, English, or Tenglish — no long forms required.
           </p>
 
           <div class="hero-cta-row">
@@ -30,7 +30,7 @@
             <div class="stat-item">
               <div>
                 <div class="stat-label">LANGUAGES</div>
-                <div class="stat-value">Telugu · Hindi · English · Mixed</div>
+                <div class="stat-value">Telugu · English · Tenglish</div>
               </div>
             </div>
             <div class="stat-item">
@@ -63,12 +63,12 @@
                 <p>"మా కాలనీలో చెత్త 4 రోజులుగా తీయలేదు"</p>
               </div>
               <div class="lang-card">
-                <span class="lang-badge hi">हिन्दी</span>
-                <p>"हमारे रोड पर बहुत गड्ढे हैं चार दिन से"</p>
+                <span class="lang-badge en">Tenglish</span>
+                <p>"Ma street lo streetlight 3 days nundi panicheyadam ledu"</p>
               </div>
               <div class="lang-card">
-                <span class="lang-badge en">English / Tenglish</span>
-                <p>"Streetlight not working near Ring Road"</p>
+                <span class="lang-badge en">English</span>
+                <p>"Water supply problem near MG Road since yesterday"</p>
               </div>
             </div>
 
@@ -107,7 +107,7 @@
             <div class="card-step-num step-blue">01</div>
             <h3>Speak in Your Language</h3>
             <p>
-              Tap the microphone and describe the issue naturally in Telugu, Hindi, English, Tenglish, or Hinglish.
+              Tap the microphone and describe the issue naturally in Telugu, English, or Tenglish.
             </p>
           </article>
           <article class="info-card">

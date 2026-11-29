@@ -4,7 +4,7 @@
       <div class="footer-brand">
         <div class="footer-logo">CivicVoice</div>
         <p class="footer-desc">
-          Voice-first civic complaint prototype for citizens in India. Speak naturally in Telugu, Hindi, English, or mixed speech.
+          Voice-first civic complaint prototype for citizens in India. Speak naturally in Telugu, English, or Tenglish.
         </p>
       </div>
 
@@ -21,8 +21,7 @@
         <div class="footer-col">
           <h4>Supported Languages</h4>
           <span class="footer-item">తెలుగు (Telugu)</span>
-          <span class="footer-item">हिन्दी (Hindi)</span>
-          <span class="footer-item">English &amp; Tenglish / Hinglish</span>
+          <span class="footer-item">English &amp; Tenglish</span>
         </div>
       </div>
     </div>

@@ -548,6 +548,14 @@ def test_register_and_login_edge_cases(anon_client):
     )
     assert bad.status_code == 401
 
+    # Seeded Sumukh account login works
+    sumukh = anon_client.post(
+        "/api/auth/login",
+        json={"identifier": "738245222", "password": "vmts2006"},
+    )
+    assert sumukh.status_code == 200
+    assert sumukh.get_json()["user"]["name"] == "Sumukh"
+
 
 def test_complaints_scope_mine_and_active(anon_client):
     r1 = anon_client.post(
@@ -584,7 +592,7 @@ def test_complaints_scope_mine_and_active(anon_client):
     assert any(x["reference_id"] == ref for x in active)
 
 
-def test_telugu_and_hindi_full_flows(client):
+def test_telugu_flow_and_direct_form_apis(client):
     # Telugu end-to-end flow
     r1 = say_text(client, "te-1", "మా కాలనీలో చెత్త నాలుగు రోజులుగా ఎవరూ తీయలేదు", language="te")
     d1 = r1.get_json()
@@ -609,19 +617,28 @@ def test_telugu_and_hindi_full_flows(client):
     assert d4["stage"] == "SUBMITTED"
     assert d4["submitted_complaint"]["language"] == "te"
 
-    # Hindi end-to-end flow
-    h1 = say_text(client, "hi-1", "हमारे रोड पर बहुत गड्ढे हैं चार दिन से", language="hi").get_json()
-    assert h1["stage"] == "CONFIRM_ISSUE"
-    assert h1["detected_language"] == "hi"
-    assert h1["draft_complaint"]["category"] == "Damaged Road"
-    h2 = say_text(client, "hi-1", "हाँ", language="hi").get_json()
-    if h2["stage"] == "ASK_LOCATION":
-        h2 = say_text(client, "hi-1", "एमजी रोड", language="hi").get_json()
-    if h2["stage"] == "ASK_DURATION":
-        h2 = say_text(client, "hi-1", "चार दिन", language="hi").get_json()
-    assert h2["stage"] == "ASK_DETAILS"
-    h3 = say_text(client, "hi-1", "कुछ नहीं", language="hi").get_json()
-    assert h3["stage"] == "CONFIRM_SUBMIT"
-    h4 = say_text(client, "hi-1", "जी हाँ", language="hi").get_json()
-    assert h4["stage"] == "SUBMITTED"
-    assert h4["submitted_complaint"]["language"] == "hi"
+    # Field extraction + direct form submission API
+    ex = client.post(
+        "/api/voice/extract-fields",
+        json={"text": "Garbage near MG Road for 4 days", "language": "en"},
+    )
+    assert ex.status_code == 200
+    ex_data = ex.get_json()
+    assert ex_data["category"] == "Garbage Collection"
+    assert "MG Road" in (ex_data["location"] or "")
+    assert "4 days" in (ex_data["duration"] or "")
+
+    direct = client.post(
+        "/api/complaints/direct",
+        json={
+            "category": "Water Supply",
+            "location": "Ring Road Ward 12",
+            "duration": "3 days",
+            "details": "Low pressure in morning",
+            "language": "en",
+        },
+    )
+    assert direct.status_code == 201
+    created = direct.get_json()["complaint"]
+    assert created["reference_id"].startswith("CIV-2026-")
+    assert created["department"] == "Municipal Water Works"

@@ -161,6 +161,23 @@ def init_db():
         }
         if "user_id" not in cols:
             conn.execute("ALTER TABLE complaints ADD COLUMN user_id INTEGER")
+        # Ensure default citizen user Sumukh exists
+        existing_sumukh = conn.execute(
+            "SELECT id FROM users WHERE mobile = ?", ("738245222",)
+        ).fetchone()
+        if not existing_sumukh:
+            conn.execute(
+                """
+                INSERT INTO users (name, email, mobile, password_hash, role, created_at)
+                VALUES (?, ?, ?, ?, 'citizen', ?)
+                """,
+                ("Sumukh", None, "738245222", "vmts2006", _utcnow()),
+            )
+        else:
+            conn.execute(
+                "UPDATE users SET name = ?, password_hash = ? WHERE mobile = ?",
+                ("Sumukh", "vmts2006", "738245222"),
+            )
         count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if count == 0:
             conn.executemany(
