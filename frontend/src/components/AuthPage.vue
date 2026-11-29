@@ -173,8 +173,8 @@ function validateClient() {
     let digits = raw.replace(/[\s\-()]+/g, '')
     if (digits.startsWith('+')) digits = digits.slice(1)
     if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2)
-    if (!/^\d{10}$/.test(digits)) {
-      return 'Please enter a valid 10-digit mobile number or email address.'
+    if (!/^\d{9,12}$/.test(digits)) {
+      return 'Please enter a valid mobile number or email address.'
     }
   }
   if (password.value.length < 6) {
