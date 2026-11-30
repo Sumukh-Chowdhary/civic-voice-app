@@ -6,7 +6,25 @@ services:
     environment:
       - VOICE_API_KEY=${VOICE_API_KEY:-}
       - LLM_API_KEY=${LLM_API_KEY:-}
+      # Gemini multi-key failover (same shared manager as backend; max 5)
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_API_KEY_1=${GEMINI_API_KEY_1:-}
+      - GEMINI_API_KEY_2=${GEMINI_API_KEY_2:-}
+      - GEMINI_API_KEY_3=${GEMINI_API_KEY_3:-}
+      - GEMINI_API_KEY_4=${GEMINI_API_KEY_4:-}
+      - GEMINI_API_KEY_5=${GEMINI_API_KEY_5:-}
+      - GEMINI_MAX_KEYS=${GEMINI_MAX_KEYS:-5}
+      - GEMINI_KEY_ROTATION=${GEMINI_KEY_ROTATION:-true}
+      - GEMINI_RETRY_MAX=${GEMINI_RETRY_MAX:-5}
+      - GEMINI_COOLDOWN_SECONDS=${GEMINI_COOLDOWN_SECONDS:-60}
+      - GEMINI_REQUEST_TIMEOUT=${GEMINI_REQUEST_TIMEOUT:-30}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
 
   backend:
     build: ./backend
@@ -15,10 +33,31 @@ services:
     environment:
       - VOICE_SERVICE_URL=http://voice-service:5001
       - SQLITE_DB_PATH=/data/civic.db
+      # Gemini multi-key failover (max 5; all optional; rule-based fallback if unset)
+      - GEMINI_API_KEY_1=${GEMINI_API_KEY_1:-}
+      - GEMINI_API_KEY_2=${GEMINI_API_KEY_2:-}
+      - GEMINI_API_KEY_3=${GEMINI_API_KEY_3:-}
+      - GEMINI_API_KEY_4=${GEMINI_API_KEY_4:-}
+      - GEMINI_API_KEY_5=${GEMINI_API_KEY_5:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - GEMINI_MAX_KEYS=${GEMINI_MAX_KEYS:-5}
+      - GEMINI_KEY_ROTATION=${GEMINI_KEY_ROTATION:-true}
+      - GEMINI_RETRY_MAX=${GEMINI_RETRY_MAX:-5}
+      - GEMINI_COOLDOWN_SECONDS=${GEMINI_COOLDOWN_SECONDS:-60}
+      - GEMINI_REQUEST_TIMEOUT=${GEMINI_REQUEST_TIMEOUT:-30}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     volumes:
       - sqlite_data:/data
     depends_on:
-      - voice-service
+      voice-service:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -28,7 +67,8 @@ services:
     environment:
       - VITE_API_BASE_URL=http://localhost:5000
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

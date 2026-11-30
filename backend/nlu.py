@@ -277,18 +277,30 @@ def rule_based_classify(text: str, language_hint: Optional[str] = None) -> Dict[
         "source": "rule_based_nlu"
     }
 
-def analyze_with_gemini(text: str, language_hint: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Use Google GenAI SDK if GEMINI_API_KEY is available."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("LLM_API_KEY", "").strip()
-    if not api_key:
-        return None
-        
+def _gemini_manager():
+    """Shared Gemini key manager (multi-key failover); None if SDK missing."""
     try:
-        from google import genai
-        from google.genai import types
-        
-        client = genai.Client(api_key=api_key)
-        
+        from services.gemini_key_manager import get_gemini_manager, GeminiError  # type: ignore
+    except Exception:
+        try:
+            from backend.services.gemini_key_manager import get_gemini_manager, GeminiError  # type: ignore
+        except Exception:
+            return None
+    return get_gemini_manager()
+
+
+def _gemini_configured() -> bool:
+    mgr = _gemini_manager()
+    return bool(mgr and mgr.configured_keys > 0)
+
+
+def analyze_with_gemini(text: str, language_hint: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Use Google GenAI SDK via the shared Gemini key manager; None on failure."""
+    mgr = _gemini_manager()
+    if mgr is None or mgr.configured_keys == 0:
+        return None
+
+    try:
         system_prompt = """You are a smart civic grievance analyzer for an Indian municipal voice platform.
 Analyze citizen complaint texts (which may be in English, Telugu, Hindi, Tenglish, or Hinglish).
 Identify:
@@ -315,34 +327,31 @@ Return JSON with exact keys:
   "confidence": 0.95
 }"""
 
-        prompt = f"Citizen Complaint Text: \"{text}\""
+        prompt = f'Citizen Complaint Text: "{text}"'
         if language_hint and language_hint != "auto":
             prompt += f"\nCitizen Preferred Language: {language_hint}"
 
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        result_text = mgr.generate_content(
             contents=[prompt],
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                temperature=0.2
-            )
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            temperature=0.2,
+            model="gemini-2.5-flash",
         )
-        
-        result_text = response.text.strip()
-        parsed = json.loads(result_text)
-        
+
+        parsed = json.loads(result_text.strip())
+
         cat_id = parsed.get("category", "other")
         meta = CATEGORIES.get(cat_id, {
             "name": parsed.get("category_name", "Civic Complaint"),
-            "icon": "📋",
+            "icon": "\U0001F4CB",
             "department": "Municipal Grievance Cell"
         })
-        
+
         return {
             "category": cat_id,
             "category_name": meta.get("name", parsed.get("category_name")),
-            "category_icon": meta.get("icon", "📋"),
+            "category_icon": meta.get("icon", "\U0001F4CB"),
             "department": meta.get("department", "Municipal Grievance Cell"),
             "confidence": float(parsed.get("confidence", 0.9)),
             "urgency": parsed.get("urgency", "medium"),
@@ -357,18 +366,17 @@ Return JSON with exact keys:
         logger.warning(f"Gemini API analysis failed: {e}. Falling back to rule-based NLU.")
         return None
 
+
 def transcribe_and_analyze_audio_gemini(audio_bytes: bytes, mime_type: str = "audio/webm", language_hint: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Transcribe audio directly and extract civic issue using Gemini Multimodal."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("LLM_API_KEY", "").strip()
-    if not api_key:
+    """Transcribe audio directly and extract civic issue using Gemini Multimodal,
+    routed through the shared Gemini key manager."""
+    mgr = _gemini_manager()
+    if mgr is None or mgr.configured_keys == 0:
         return None
-        
+
     try:
-        from google import genai
         from google.genai import types
-        
-        client = genai.Client(api_key=api_key)
-        
+
         system_prompt = """You are a multilingual Indian civic voice assistant.
 Listen to the user's audio complaint carefully (it can be in Telugu, Hindi, English, Tenglish, or Hinglish).
 Perform:
@@ -402,36 +410,35 @@ Return ONLY valid JSON matching this schema:
             data=audio_bytes,
             mime_type=mime_type
         )
-        
+
         prompt = "Listen to this civic problem report and provide transcription, English translation, and structured classification."
         if language_hint and language_hint != "auto":
             prompt += f" The speaker's chosen language is {language_hint}."
 
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        result_text = mgr.generate_content(
             contents=[audio_part, prompt],
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                temperature=0.1
-            )
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            temperature=0.1,
+            model="gemini-2.5-flash",
         )
-        
-        parsed = json.loads(response.text.strip())
+
+        parsed = json.loads(result_text.strip())
         cat_id = parsed.get("category", "other")
         meta = CATEGORIES.get(cat_id, {
             "name": parsed.get("category_name", "Civic Complaint"),
-            "icon": "📋",
+            "icon": "\U0001F4CB",
             "department": "Municipal Grievance Cell"
         })
-        
-        parsed["category_icon"] = meta.get("icon", "📋")
+
+        parsed["category_icon"] = meta.get("icon", "\U0001F4CB")
         parsed["department"] = meta.get("department", "Municipal Grievance Cell")
         parsed["source"] = "gemini_multimodal_audio"
         return parsed
     except Exception as e:
         logger.warning(f"Gemini multimodal audio processing failed: {e}")
         return None
+
 
 def process_civic_text(text: str, language_hint: Optional[str] = None) -> Dict[str, Any]:
     """Process civic issue text: try Gemini first, then fallback to rule-based NLU."""

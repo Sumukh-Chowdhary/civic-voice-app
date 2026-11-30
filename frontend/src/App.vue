@@ -16,6 +16,24 @@
       @navigate="navigateTo"
     />
 
+    <!-- Public Help (grounded FAQ) -->
+    <main v-else-if="currentView === 'help'" class="main-container">
+      <section id="help-view" class="home-view">
+        <h1 class="home-welcome">Help</h1>
+        <p class="home-sub">Everything CivicVoice can actually do.</p>
+        <div class="my-recent-card">
+          <ul class="help-list">
+            <li><strong>Report a civic complaint</strong> — voice-guided or manual; confirm before submitting.</li>
+            <li><strong>Categories</strong> — Garbage Collection, Blocked Drainage, Damaged Road, Broken Streetlight, Water Supply, Other.</li>
+            <li><strong>Track</strong> — My Complaints / All Active Complaints / status / reference id.</li>
+            <li><strong>Languages</strong> — English, Telugu, Hindi, Tenglish, Hinglish.</li>
+            <li><strong>No documents required</strong> in this demo prototype.</li>
+          </ul>
+          <button type="button" class="btn-raise" @click="navigateTo('login')">Log in</button>
+        </div>
+      </section>
+    </main>
+
     <AuthPage
       v-else-if="!currentUser"
       :mode="currentView === 'register' ? 'register' : 'login'"
@@ -74,6 +92,7 @@
             </button>
 
             <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
+            <button id="btn-raise-complaint" type="button" class="btn-raise" @click="openRaiseModal('choose')">
               {{ t(displayLang, 'raiseComplaint') }}
             </button>
           </div>
@@ -242,6 +261,19 @@
     />
 
     <SiteFooter :user="currentUser" :display-lang="displayLang" @navigate="navigateTo" />
+    <FloatingAssistant
+      :language="preferredLang"
+      :speak-fn="handleSpeak"
+      :stop-speak-fn="stopPlayback"
+      :navigate="navigateTo"
+      :open-form="(opts) => openRaiseModal('voice')"
+      :open-settings="() => openSettingsModal(false)"
+      @navigate="navigateTo"
+      @open-form="() => openRaiseModal('voice')"
+      @open-settings="() => openSettingsModal(false)"
+    />
+
+    <SiteFooter :user="currentUser" @navigate="navigateTo" />
   </div>
 </template>
 
@@ -265,6 +297,11 @@ import RaiseComplaintModal from './components/RaiseComplaintModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import { COMMAND_LIBRARY, matchVoiceCommand } from './voiceCommands'
 import { t, tStatus } from './i18n'
+import { matchVoiceCommand } from './voiceCommands'
+import { t } from './i18n'
+import FloatingAssistant from './components/FloatingAssistant.vue'
+import { validateTarget } from './NavigationRegistry'
+import { setRoute } from './WebsiteContext'
 
 const PROTECTED_VIEWS = new Set(['home', 'my-complaints', 'all-complaints'])
 
@@ -507,6 +544,9 @@ async function loadMyComplaints() {
 }
 
 function navigateTo(view) {
+  // Registered-navigation guard: only known internal targets; never arbitrary URLs.
+  const registered = validateTarget(view)
+  if (registered) view = registered.view
   if (PROTECTED_VIEWS.has(view) && !currentUser.value) {
     authNotice.value = 'Please log in or register to access CivicVoice.'
     currentView.value = 'login'
@@ -521,10 +561,16 @@ function navigateTo(view) {
     authNotice.value = ''
   }
   currentView.value = view
+  setRoute(view, PAGE_TITLES[view] || view, PAGE_TITLES[view] || view)
   if (view === 'home') {
     loadMyComplaints()
   }
   window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+const PAGE_TITLES = {
+  landing: 'Landing', login: 'Login', register: 'Register', home: 'Home',
+  'my-complaints': 'My Complaints', 'all-complaints': 'All Active Complaints', help: 'Help',
 }
 
 function onAuthenticated(user, isNewRegistration = false) {
@@ -590,6 +636,46 @@ function stopPlayback() {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel()
   }
+}
+
+function fallbackSpeechSynthesis(text, language = 'en') {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
+      resolve()
+      return
+    }
+    try {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(text)
+      const langTag = language === 'te' ? 'te-IN' : language === 'hi' ? 'hi-IN' : 'en-IN'
+      utterance.lang = langTag
+      utterance.rate = 1.0
+
+      const voices = window.speechSynthesis.getVoices?.() || []
+      const match =
+        voices.find((v) => v.lang?.toLowerCase() === langTag.toLowerCase()) ||
+        voices.find((v) => v.lang?.toLowerCase().startsWith(langTag.slice(0, 2).toLowerCase()))
+      if (match) {
+        utterance.voice = match
+      }
+
+      let done = false
+      const finish = () => {
+        if (!done) {
+          done = true
+          clearTimeout(safetyTimer)
+          resolve()
+        }
+      }
+      // Guard against browsers that occasionally drop onend
+      const safetyTimer = setTimeout(finish, Math.max(4000, text.length * 120))
+      utterance.onend = finish
+      utterance.onerror = finish
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      resolve()
+    }
+  })
 }
 
 function base64ToBlobUrl(b64) {

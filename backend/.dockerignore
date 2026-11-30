@@ -1,0 +1,5 @@
+.env
+.env.local
+civic.db
+*.db
+__pycache__/

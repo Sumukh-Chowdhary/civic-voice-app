@@ -426,7 +426,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createDirectComplaint, extractVoiceFields } from '../api'
 
 const props = defineProps({
@@ -565,6 +565,7 @@ function selectCategory(cat) {
 async function speakFieldAndListen(field, autoStartMic = true) {
   clearAutomationTimers()
   props.stopSpeakFn()
+  noSpeechRetries = 0
   const myToken = flowToken
   activeField.value = field
 
@@ -596,12 +597,10 @@ function enterVoiceMode() {
 
   if (props.globalAlwaysPrefer) {
     selectedLang.value = props.initialLang === 'te' ? 'te' : 'en'
-    speakFieldAndListen(firstBlank, true)
   } else {
-    // Instant start without reading an English prompt first: auto-detects from user's voice!
     autoDetectedOnce.value = false
-    startMic()
   }
+  speakFieldAndListen(firstBlank, true)
 }
 
 function switchMode(target) {
@@ -696,80 +695,155 @@ function startMic() {
     return
   }
 
-  try {
-    speechRec = new SpeechRec()
-    speechRec.continuous = true
-    speechRec.interimResults = true
-    speechRec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
-    capturedText = ''
-    liveTranscript.value = ''
-
-    // If user stays silent for 7s without saying a word, prompt once then close mic cleanly
-    noSpeechTimer = setTimeout(() => {
-      noSpeechTimer = null
-      if (isListening.value && !capturedText.trim()) {
-        stopMic(false)
-        handleNoVoiceDetected()
-      }
-    }, 7000)
-
-    let finalChunks = ''
-    speechRec.onresult = (event) => {
-      let interim = ''
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i]
-        if (res.isFinal) {
-          finalChunks += res[0].transcript + ' '
-        } else {
-          interim += res[0].transcript
-        }
-      }
-      capturedText = (finalChunks + interim).trim()
-      liveTranscript.value = capturedText
-      if (capturedText) {
-        noSpeechRetries = 0
-        scheduleSilenceAutoSubmit()
-      }
+  // Clean up any prior instance before starting a fresh session
+  if (speechRec) {
+    try {
+      speechRec.onend = null
+      speechRec.onerror = null
+      speechRec.onresult = null
+      speechRec.abort()
+    } catch {
+      // ignore
     }
-
-    speechRec.onerror = (e) => {
-      if (e.error === 'no-speech') {
-        if (isListening.value && !capturedText.trim()) {
-          stopMic(false)
-          handleNoVoiceDetected()
-        }
-        return
-      }
-      if (e.error !== 'aborted') {
-        errorMsg.value = 'Could not hear clearly. Tap the microphone to try again.'
-      }
-    }
-
-    speechRec.onend = () => {
-      if (silenceTimer) {
-        clearTimeout(silenceTimer)
-        silenceTimer = null
-      }
-      if (noSpeechTimer) {
-        clearTimeout(noSpeechTimer)
-        noSpeechTimer = null
-      }
-      if (isListening.value) {
-        isListening.value = false
-        if (capturedText.trim()) {
-          processCapturedSpeech()
-        } else {
-          handleNoVoiceDetected()
-        }
-      }
-    }
-
-    speechRec.start()
-    isListening.value = true
-  } catch {
-    errorMsg.value = 'Could not start microphone. Please check browser permissions.'
-    isListening.value = false
+    speechRec = null
   }
+  if (noSpeechTimer) {
+    clearTimeout(noSpeechTimer)
+    noSpeechTimer = null
+  }
+  if (silenceTimer) {
+    clearTimeout(silenceTimer)
+    silenceTimer = null
+  }
+
+  capturedText = ''
+  liveTranscript.value = ''
+  const micStartedAt = Date.now()
+  let finalChunks = ''
+
+  // Wait up to 10s for the user to start speaking before prompting
+  noSpeechTimer = setTimeout(() => {
+    noSpeechTimer = null
+    if (isListening.value && !capturedText.trim()) {
+      stopMic(false)
+      handleNoVoiceDetected()
+    }
+  }, 10000)
+
+  const attachAndStart = () => {
+    if (!isListening.value) return
+    try {
+      const rec = new SpeechRec()
+      rec.continuous = true
+      rec.interimResults = true
+      rec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
+
+      rec.onsoundstart = () => {
+        if (!capturedText) {
+          liveTranscript.value = selectedLang.value === 'te' ? 'మాటలు వినబడుతున్నాయి...' : 'Hearing sound...'
+        }
+      }
+
+      rec.onresult = (event) => {
+        let interim = ''
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i]
+          if (res.isFinal) {
+            finalChunks += res[0].transcript + ' '
+          } else {
+            interim += res[0].transcript
+          }
+        }
+        capturedText = (finalChunks + interim).trim()
+        liveTranscript.value = capturedText
+        if (capturedText) {
+          noSpeechRetries = 0
+          scheduleSilenceAutoSubmit()
+        }
+      }
+
+      rec.onerror = (e) => {
+        if (e.error === 'no-speech' || e.error === 'aborted') {
+          // Let onend / noSpeechTimer handle silent pauses instead of failing early
+          return
+        }
+        // Fatal errors: stop retrying and show the actual reason instead of "I didn't hear anything"
+        if (noSpeechTimer) {
+          clearTimeout(noSpeechTimer)
+          noSpeechTimer = null
+        }
+        if (silenceTimer) {
+          clearTimeout(silenceTimer)
+          silenceTimer = null
+        }
+        isListening.value = false
+        speechRec = null
+
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          errorMsg.value = 'Microphone access denied. Please allow mic permission in your browser.'
+        } else if (e.error === 'audio-capture') {
+          errorMsg.value = 'No working microphone found or mic is busy in another app.'
+        } else if (e.error === 'network') {
+          errorMsg.value = 'Speech recognition network error. Check your internet connection or use Chrome/Edge.'
+        } else if (e.error === 'language-not-supported') {
+          errorMsg.value = `Selected language (${rec.lang}) is not supported by this browser's speech engine.`
+        } else {
+          errorMsg.value = `Speech error (${e.error}). Tap the microphone to try again.`
+        }
+      }
+
+      rec.onend = () => {
+        if (!isListening.value) return
+
+        // If user already spoke, process it
+        if (capturedText.trim()) {
+          if (silenceTimer) {
+            clearTimeout(silenceTimer)
+            silenceTimer = null
+          }
+          if (noSpeechTimer) {
+            clearTimeout(noSpeechTimer)
+            noSpeechTimer = null
+          }
+          isListening.value = false
+          speechRec = null
+          processCapturedSpeech()
+          return
+        }
+
+        // Browser ended early due to silence before our 10s window expired: reconnect seamlessly
+        if (Date.now() - micStartedAt < 9000) {
+          setTimeout(() => {
+            if (isListening.value && !capturedText.trim()) {
+              attachAndStart()
+            }
+          }, 150)
+        } else {
+          if (noSpeechTimer) {
+            clearTimeout(noSpeechTimer)
+            noSpeechTimer = null
+          }
+          isListening.value = false
+          speechRec = null
+          handleNoVoiceDetected()
+        }
+      }
+
+      speechRec = rec
+      rec.start()
+    } catch {
+      errorMsg.value = 'Could not start microphone. Please check browser permissions.'
+      isListening.value = false
+    }
+  }
+
+  isListening.value = true
+  // Brief delay so Windows audio output finishes releasing before mic capture opens
+  setTimeout(() => {
+    if (isListening.value) {
+      attachAndStart()
+    }
+  }, 150)
 }
 
 function stopMic(shouldProcess = true) {
@@ -1074,8 +1148,44 @@ function handleEsc(e) {
   }
 }
 
+// ---- AI assistant form filling: stable field ids; never auto-submits ----
+const FIELD_TARGETS = {
+  issue: 'issueText', issueText: 'issueText', 'field-issue': 'issueText',
+  category: 'category', 'field-category': 'category',
+  location: 'location', 'm-location': 'location', 'field-location': 'location',
+  duration: 'duration', 'm-duration': 'duration', 'field-duration': 'duration',
+  details: 'details', 'm-details': 'details', 'field-details': 'details',
+}
+const VALID_CATEGORIES = ['Garbage Collection', 'Blocked Drainage', 'Damaged Road', 'Broken Streetlight', 'Water Supply', 'Other']
+
+function applyAssistantFill(field, value) {
+  const target = FIELD_TARGETS[field] || FIELD_TARGETS[String(field).toLowerCase()] || field
+  if (!(target in form)) return
+  let v = value == null ? '' : String(value)
+  if (target === 'category') {
+    const match = VALID_CATEGORIES.find((c) => c.toLowerCase() === v.toLowerCase()) ||
+      VALID_CATEGORIES.find((c) => c.toLowerCase().includes(v.toLowerCase()) || v.toLowerCase().includes(c.toLowerCase()))
+    if (!match) return
+    v = match
+  }
+  form[target] = v
+  if (target === 'issueText' && !form.category) { /* keep category for user to confirm */ }
+  nextTick(() => {
+    const ids = { issueText: 'm-issue', category: 'field-category', location: 'm-location', duration: 'm-duration', details: 'm-details' }
+    const el = document.getElementById(ids[target] || '')
+    if (el) el.classList.add('cv-assistant-highlight')
+    window.setTimeout(() => el && el.classList.remove('cv-assistant-highlight'), 2400)
+  })
+}
+
+function onAssistantFill(ev) {
+  const { field, value } = (ev && ev.detail) || {}
+  if (field) applyAssistantFill(field, value)
+}
+
 onMounted(() => {
   document.addEventListener('keydown', handleEsc)
+  window.addEventListener('cv-assistant-fill-field', onAssistantFill)
   if (mode.value === 'voice') {
     speakFieldAndListen(activeField.value, true)
   }
@@ -1083,6 +1193,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleEsc)
+  window.removeEventListener('cv-assistant-fill-field', onAssistantFill)
   clearAutomationTimers()
   stopMic(false)
   stopConfirmVoiceListener()

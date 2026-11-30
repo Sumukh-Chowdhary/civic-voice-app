@@ -1,0 +1,59 @@
+{
+  "app_name": "CivicVoice",
+  "summary": "CivicVoice is a voice-first web application for citizens in India to report everyday civic issues and track them. It is a demonstration prototype; it is not connected to any live government portal.",
+  "purpose": "Report civic complaints (garbage collection, blocked drainage, damaged roads, broken streetlights, water supply, or other), get a unique reference number, and track complaint status.",
+  "languages": ["English", "Telugu", "Hindi", "Tenglish (Telugu + English)", "Hinglish (Hindi + English)"],
+  "services": [
+    "Report a new civic complaint by voice or by typing (Raise Complaint).",
+    "Voice-guided smart form that asks one field at a time (issue, location, duration, details) and validates it.",
+    "Read-back of the completed complaint and explicit confirmation before submission.",
+    "Unique reference number for every submitted complaint.",
+    "Track your own complaints (My Complaints) and browse all active complaints (All Active Complaints).",
+    "Check complaint status by voice or by reference id.",
+    "Language and voice settings (display language, always-preferred language, voice output).",
+    "Spoken assistant output (text-to-speech).",
+    "Global voice commands."
+  ],
+  "complaint_categories": [
+    {"name": "Garbage Collection", "id": "Garbage Collection", "department": "Sanitation Department", "examples": ["garbage not collected", "kachra", "chettha"]},
+    {"name": "Blocked Drainage", "id": "Blocked Drainage", "department": "Stormwater & Drainage Wing", "examples": ["drain blocked", "sewage overflow", "naali", "kaluva"]},
+    {"name": "Damaged Road", "id": "Damaged Road", "department": "Roads & Buildings Dept", "examples": ["pothole", "broken road", "gaddha", "gunta"]},
+    {"name": "Broken Streetlight", "id": "Broken Streetlight", "department": "Electrical & Streetlight Wing", "examples": ["streetlight not working", "dark", "batti", "veedhi deepam"]},
+    {"name": "Water Supply", "id": "Water Supply", "department": "Municipal Water Works", "examples": ["no water", "water shortage", "paani nahi", "neellu ravadam ledu"]},
+    {"name": "Other", "id": "Other", "department": "General Civic Cell", "examples": []}
+  ],
+  "complaint_process": [
+    "1. Open Raise Complaint (you must be logged in).",
+    "2. Choose voice-guided or manual mode.",
+    "3. Provide the civic issue; the category is suggested and you confirm it.",
+    "4. Provide a specific location (street, colony, ward, landmark) — not just 'home' or 'street'.",
+    "5. Provide how long it has been happening (e.g. '4 days', 'since yesterday').",
+    "6. Optionally add details.",
+    "7. Review the read-back summary and explicitly confirm before submission.",
+    "8. Receive a unique reference id; track it under My Complaints."
+  ],
+  "documents_required": "No documents are required in this demonstration prototype. No government ID, proof, or attachments are needed to submit a complaint.",
+  "submission_requires_confirmation": true,
+  "reference_id": "Every submitted complaint gets a unique reference id.",
+  "status_values": ["Submitted", "Assigned", "In Progress", "Resolved"],
+  "pages": [
+    {"name": "landing", "title": "Landing", "description": "Public intro page."},
+    {"name": "login", "title": "Login", "description": "Sign in."},
+    {"name": "register", "title": "Register", "description": "Create account."},
+    {"name": "home", "title": "Home", "description": "Dashboard with stats + recent complaints."},
+    {"name": "my-complaints", "title": "My Complaints", "description": "Your complaints + status."},
+    {"name": "all-complaints", "title": "All Active Complaints", "description": "City-wide active complaints."},
+    {"name": "help", "title": "Help", "description": "Grounded help + FAQ."}
+  ],
+  "faq": [
+    {"q": "What is this website?", "a": "CivicVoice is a voice-first prototype to report and track civic issues in India (garbage, drainage, roads, streetlights, water). It is a demo, not a live government portal."},
+    {"q": "How do I submit a complaint?", "a": "Log in, open Raise Complaint, describe the issue, confirm category, give a specific location, say how long it has been happening, optionally add details, then confirm. You receive a reference id."},
+    {"q": "Where can I check complaint status?", "a": "Open My Complaints, or ask for status / quote your reference id. Status is one of Submitted, Assigned, In Progress, Resolved."},
+    {"q": "What documents are required?", "a": "No documents are required in this demo prototype."},
+    {"q": "What services are available?", "a": "Report garbage, blocked drainage, damaged roads, broken streetlights, water supply, or other; track your complaints; browse active complaints; voice input + spoken output; language settings."},
+    {"q": "What languages are supported?", "a": "English, Telugu, Hindi, and code-mixed Tenglish/Hinglish for voice and text."},
+    {"q": "Can I use my voice?", "a": "Yes. Use the microphone, the global voice command, or the voice-guided complaint form. There is always a text fallback."},
+    {"q": "Is a complaint submitted without my confirmation?", "a": "No. The assistant always reads back and requires explicit confirmation before submitting."},
+    {"q": "Where can I find a particular feature?", "a": "Ask the assistant 'where can I…' or say 'open X'. Registered pages: landing, login, register, home, Raise Complaint, My Complaints, All Active Complaints, status, settings, help."}
+  ]
+}

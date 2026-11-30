@@ -12,6 +12,7 @@ Services:
 
 import asyncio
 import base64
+import json
 import os
 import re
 import uuid
@@ -604,14 +605,98 @@ def _synthesize_edge_tts_base64(text, language):
     return None
 
 
+def _pcm_to_wav(pcm, rate=24000, channels=1, sampwidth=2):
+    import io as _io
+    import wave
+    buf = _io.BytesIO()
+    w = wave.open(buf, "wb")
+    w.setnchannels(channels); w.setsampwidth(sampwidth); w.setframerate(rate)
+    w.writeframes(pcm); w.close()
+    return buf.getvalue()
+
+
+def _synthesize_gemini_tts_base64(text, language):
+    """Natural human-like voice via Gemini TTS through the shared key manager.
+
+    Returns base64 WAV, or None on any failure (caller falls back to edge-tts).
+    """
+    if os.getenv("GEMINI_TTS_ENABLED", "true").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    try:
+        from services.gemini_key_manager import get_gemini_manager  # type: ignore
+    except Exception:
+        try:
+            from backend.services.gemini_key_manager import get_gemini_manager  # type: ignore
+        except Exception:
+            return None
+    try:
+        mgr = get_gemini_manager()
+    except Exception:
+        return None
+    if mgr is None or mgr.configured_keys == 0:
+        return None
+    try:
+        from google.genai import types
+        lang = (language or "en")[:2].lower()
+        # natural voice name; per-language override
+        default_voice = {"te": "Kore", "hi": "Kore", "en": "Kore"}.get(lang, "Kore")
+        voice_name = os.getenv("GEMINI_TTS_VOICE", default_voice).strip() or default_voice
+        model_name = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
+        speech_config = types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+            )
+        )
+        resp = mgr.generate_raw(
+            model=model_name,
+            contents=[text],
+            temperature=0.0,
+            response_modalities=["AUDIO"],
+            speech_config=speech_config,
+            api_version="v1beta",
+            retry_max=1,
+        )
+        # extract inline audio
+        data = None; rate = 24000
+        for cand in getattr(resp, "candidates", []) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", []) or []:
+                inline = getattr(part, "inline_data", None) or getattr(part, "inlineData", None)
+                if inline is not None and getattr(inline, "data", None):
+                    data = inline.data
+                    mime = getattr(inline, "mime_type", "") or getattr(inline, "mimeType", "") or ""
+                    if "rate=" in mime:
+                        try: rate = int(mime.split("rate=")[1].split(";")[0])
+                        except (ValueError, IndexError): pass
+                    break
+        if not data:
+            return None
+        if isinstance(data, str):
+            import base64 as _b64
+            data = _b64.b64decode(data)
+        # If already-encoded wav/mp3, pass through; else wrap raw PCM in WAV.
+        if data[:4] == b"RIFF" or data[:3] == b"ID3":
+            audio = data
+        else:
+            audio = _pcm_to_wav(data, rate=rate)
+        return base64.b64encode(audio).decode("ascii")
+    except Exception:
+        return None
+
+
 def call_voice_service_speak(text, language):
-    """Generate spoken audio base64 via in-process edge-tts, or external VOICE_SERVICE_URL."""
+    """Generate spoken audio base64: Gemini TTS (natural) -> edge-tts -> external voice-service."""
     if not text or not text.strip():
         return None
 
     vs_url = _voice_service_url()
-    # Skip network edge-tts in unit tests where VOICE_SERVICE_URL is mocked to .test
+    # Skip network in-process TTS in unit tests where VOICE_SERVICE_URL is mocked to .test
     if not vs_url.endswith(".test"):
+        # 1) LLM voice: Gemini TTS via shared key manager (natural human speech)
+        gtts = _synthesize_gemini_tts_base64(text, language)
+        if gtts:
+            return gtts
+        # 2) in-process edge-tts neural voice
         in_proc = _synthesize_edge_tts_base64(text, language)
         if in_proc:
             return in_proc
@@ -1499,3 +1584,172 @@ db.init_db()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
+
+
+# --------------------------------------------------------------------------
+# AI Website Assistant (Phase 4+): grounded QA, navigation, form help
+# --------------------------------------------------------------------------
+
+def _assistant_modules():
+    try:
+        from services import assistant as assistant_service  # type: ignore
+        from services import navigation_registry as nav_registry  # type: ignore
+        from services import website_knowledge as website_knowledge  # type: ignore
+        from services.gemini_key_manager import get_gemini_manager  # type: ignore
+    except Exception:
+        from backend.services import assistant as assistant_service  # type: ignore
+        from backend.services import navigation_registry as nav_registry  # type: ignore
+        from backend.services import website_knowledge as website_knowledge  # type: ignore
+        from backend.services.gemini_key_manager import get_gemini_manager  # type: ignore
+    return assistant_service, nav_registry, website_knowledge, get_gemini_manager
+
+
+@app.route("/api/assistant/message", methods=["POST"])
+def assistant_message():
+    """Natural-language website assistant. Validated, grounded, no arbitrary actions."""
+    assistant_service, _, _, _ = _assistant_modules()
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message") or payload.get("text") or "").strip()
+    language = str(payload.get("language") or "auto").strip() or "auto"
+    context = payload.get("context") or {}
+    if not isinstance(context, dict):
+        context = {}
+    try:
+        result = assistant_service.handle_message(message, language=language, context=context)
+    except Exception as exc:  # noqa: BLE001 - never crash; degrade gracefully
+        return jsonify({
+            "success": False,
+            "intent": "UNCLEAR",
+            "response": "Sorry, I had trouble processing that. Please try again.",
+            "action": {"type": "NONE", "target": None},
+            "requires_confirmation": False,
+            "key_warning": f"assistant error: {exc.__class__.__name__}",
+        }), 200
+    return jsonify(result), 200
+
+
+@app.route("/api/assistant/voice", methods=["POST"])
+def assistant_voice():
+    """Voice assistant turn. Accepts multipart `audio` OR JSON `text`/`transcript`.
+
+    Transcription reuses the existing voice pipeline + Gemini (shared key
+    manager). Degrades gracefully (key_warning) when no key / voice-service.
+    """
+    assistant_service, _, _, _ = _assistant_modules()
+    language = (request.form.get("language") or request.args.get("language") or "auto").strip() or "auto"
+    session_id = (request.form.get("session_id") or "").strip()
+    context_raw = request.form.get("context") or ""
+    try:
+        context = json.loads(context_raw) if context_raw else {}
+    except (ValueError, TypeError):
+        context = {}
+    if not isinstance(context, dict):
+        context = {}
+
+    transcript = ""
+    key_warning = None
+
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        transcript = str(data.get("text") or data.get("transcript") or "").strip()
+        language = str(data.get("language") or language)
+        ctx = data.get("context")
+        if isinstance(ctx, dict):
+            context = ctx
+    else:
+        transcript = (request.form.get("transcript") or request.form.get("text") or "").strip()
+        audio = request.files.get("audio")
+        if not transcript and audio is not None and audio.filename:
+            audio_bytes = audio.read()
+            mime = audio.mimetype or "audio/webm"
+            # 1) shared-key Gemini multimodal transcription
+            try:
+                gem = nlu.transcribe_and_analyze_audio_gemini(audio_bytes, mime, language)
+            except Exception:
+                gem = None
+            if gem and gem.get("transcript"):
+                transcript = str(gem["transcript"]).strip()
+            else:
+                # 2) optional external voice-service
+                try:
+                    audio.seek(0)
+                    nlu_voice, key_warning = call_voice_service_process_audio(audio, "START", language)
+                except Exception:
+                    nlu_voice, key_warning = None, "voice-service unreachable"
+                if nlu_voice:
+                    transcript = str(nlu_voice.get("transcript") or nlu_voice.get("text") or "").strip()
+            if not transcript:
+                key_warning = key_warning or "Could not transcribe audio; type your message or set a Gemini key."
+
+    if not transcript:
+        return jsonify({
+            "success": True, "intent": "UNCLEAR",
+            "response": "Sorry, I couldn't hear that clearly. Please repeat or type your message.",
+            "action": {"type": "NONE", "target": None}, "requires_confirmation": False,
+            "transcript": "", "key_warning": key_warning or "no transcript",
+            "session_id": session_id,
+        }), 200
+
+    try:
+        result = assistant_service.handle_message(transcript, language=language, context=context)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"success": False, "intent": "UNCLEAR",
+                        "response": "Sorry, I had trouble processing that.",
+                        "action": {"type": "NONE", "target": None},
+                        "key_warning": exc.__class__.__name__}), 200
+
+    result["transcript"] = transcript
+    result["session_id"] = session_id
+    if key_warning and not result.get("key_warning"):
+        result["key_warning"] = key_warning
+    return jsonify(result), 200
+
+
+@app.route("/api/assistant/knowledge", methods=["GET"])
+def assistant_knowledge():
+    """Grounded website knowledge + registered navigation targets."""
+    _, nav_registry, website_knowledge, _ = _assistant_modules()
+    return jsonify({
+        "knowledge": website_knowledge.knowledge_overview(),
+        "navigation": nav_registry.list_targets(),
+    }), 200
+
+
+@app.route("/api/assistant/health", methods=["GET"])
+def assistant_health():
+    """Assistant + safe Gemini key-manager status. NEVER exposes key values."""
+    _, _, _, get_gemini_manager = _assistant_modules()
+    try:
+        status = get_gemini_manager().status()
+    except Exception:
+        status = {"configured_keys": 0, "available_keys": 0, "error": "manager unavailable"}
+    try:
+        _, _, website_knowledge, _ = _assistant_modules()
+        kb_ok = bool(website_knowledge.knowledge_overview())
+    except Exception:
+        kb_ok = False
+    return jsonify({
+        "status": "ok",
+        "service": "assistant",
+        "knowledge_loaded": kb_ok,
+        "gemini": status,
+    }), 200
+
+
+@app.route("/api/assistant/speak", methods=["POST"])
+def assistant_speak():
+    """Natural human-like spoken output for the assistant (public; no user data).
+
+    Routes through the shared Gemini key manager (Gemini TTS) with edge-tts
+    fallback. Gemini keys stay server-side. `audio_base64` is nullable.
+    """
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    language = str(payload.get("language") or "en").strip() or "en"
+    if not text:
+        return jsonify({"error": "text is required"}), 400
+    try:
+        audio_b64 = call_voice_service_speak(text, language)
+    except Exception:
+        audio_b64 = None
+    return jsonify({"audio_base64": audio_b64, "language": language}), 200
