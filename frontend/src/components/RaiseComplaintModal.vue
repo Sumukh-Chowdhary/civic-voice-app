@@ -427,7 +427,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createDirectComplaint, extractVoiceFields } from '../api'
 
 const props = defineProps({
@@ -1033,8 +1033,44 @@ function handleEsc(e) {
   }
 }
 
+// ---- AI assistant form filling: stable field ids; never auto-submits ----
+const FIELD_TARGETS = {
+  issue: 'issueText', issueText: 'issueText', 'field-issue': 'issueText',
+  category: 'category', 'field-category': 'category',
+  location: 'location', 'm-location': 'location', 'field-location': 'location',
+  duration: 'duration', 'm-duration': 'duration', 'field-duration': 'duration',
+  details: 'details', 'm-details': 'details', 'field-details': 'details',
+}
+const VALID_CATEGORIES = ['Garbage Collection', 'Blocked Drainage', 'Damaged Road', 'Broken Streetlight', 'Water Supply', 'Other']
+
+function applyAssistantFill(field, value) {
+  const target = FIELD_TARGETS[field] || FIELD_TARGETS[String(field).toLowerCase()] || field
+  if (!(target in form)) return
+  let v = value == null ? '' : String(value)
+  if (target === 'category') {
+    const match = VALID_CATEGORIES.find((c) => c.toLowerCase() === v.toLowerCase()) ||
+      VALID_CATEGORIES.find((c) => c.toLowerCase().includes(v.toLowerCase()) || v.toLowerCase().includes(c.toLowerCase()))
+    if (!match) return
+    v = match
+  }
+  form[target] = v
+  if (target === 'issueText' && !form.category) { /* keep category for user to confirm */ }
+  nextTick(() => {
+    const ids = { issueText: 'm-issue', category: 'field-category', location: 'm-location', duration: 'm-duration', details: 'm-details' }
+    const el = document.getElementById(ids[target] || '')
+    if (el) el.classList.add('cv-assistant-highlight')
+    window.setTimeout(() => el && el.classList.remove('cv-assistant-highlight'), 2400)
+  })
+}
+
+function onAssistantFill(ev) {
+  const { field, value } = (ev && ev.detail) || {}
+  if (field) applyAssistantFill(field, value)
+}
+
 onMounted(() => {
   document.addEventListener('keydown', handleEsc)
+  window.addEventListener('cv-assistant-fill-field', onAssistantFill)
   if (mode.value === 'voice') {
     speakFieldAndListen(activeField.value, true)
   }
@@ -1042,6 +1078,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleEsc)
+  window.removeEventListener('cv-assistant-fill-field', onAssistantFill)
   clearAutomationTimers()
   stopMic(false)
   props.stopSpeakFn()

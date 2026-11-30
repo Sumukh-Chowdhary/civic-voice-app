@@ -12,6 +12,7 @@ Services:
 
 import asyncio
 import base64
+import json
 import os
 import re
 import uuid
@@ -1494,3 +1495,153 @@ db.init_db()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
+
+
+# --------------------------------------------------------------------------
+# AI Website Assistant (Phase 4+): grounded QA, navigation, form help
+# --------------------------------------------------------------------------
+
+def _assistant_modules():
+    try:
+        from services import assistant as assistant_service  # type: ignore
+        from services import navigation_registry as nav_registry  # type: ignore
+        from services import website_knowledge as website_knowledge  # type: ignore
+        from services.gemini_key_manager import get_gemini_manager  # type: ignore
+    except Exception:
+        from backend.services import assistant as assistant_service  # type: ignore
+        from backend.services import navigation_registry as nav_registry  # type: ignore
+        from backend.services import website_knowledge as website_knowledge  # type: ignore
+        from backend.services.gemini_key_manager import get_gemini_manager  # type: ignore
+    return assistant_service, nav_registry, website_knowledge, get_gemini_manager
+
+
+@app.route("/api/assistant/message", methods=["POST"])
+def assistant_message():
+    """Natural-language website assistant. Validated, grounded, no arbitrary actions."""
+    assistant_service, _, _, _ = _assistant_modules()
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message") or payload.get("text") or "").strip()
+    language = str(payload.get("language") or "auto").strip() or "auto"
+    context = payload.get("context") or {}
+    if not isinstance(context, dict):
+        context = {}
+    try:
+        result = assistant_service.handle_message(message, language=language, context=context)
+    except Exception as exc:  # noqa: BLE001 - never crash; degrade gracefully
+        return jsonify({
+            "success": False,
+            "intent": "UNCLEAR",
+            "response": "Sorry, I had trouble processing that. Please try again.",
+            "action": {"type": "NONE", "target": None},
+            "requires_confirmation": False,
+            "key_warning": f"assistant error: {exc.__class__.__name__}",
+        }), 200
+    return jsonify(result), 200
+
+
+@app.route("/api/assistant/voice", methods=["POST"])
+def assistant_voice():
+    """Voice assistant turn. Accepts multipart `audio` OR JSON `text`/`transcript`.
+
+    Transcription reuses the existing voice pipeline + Gemini (shared key
+    manager). Degrades gracefully (key_warning) when no key / voice-service.
+    """
+    assistant_service, _, _, _ = _assistant_modules()
+    language = (request.form.get("language") or request.args.get("language") or "auto").strip() or "auto"
+    session_id = (request.form.get("session_id") or "").strip()
+    context_raw = request.form.get("context") or ""
+    try:
+        context = json.loads(context_raw) if context_raw else {}
+    except (ValueError, TypeError):
+        context = {}
+    if not isinstance(context, dict):
+        context = {}
+
+    transcript = ""
+    key_warning = None
+
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        transcript = str(data.get("text") or data.get("transcript") or "").strip()
+        language = str(data.get("language") or language)
+        ctx = data.get("context")
+        if isinstance(ctx, dict):
+            context = ctx
+    else:
+        transcript = (request.form.get("transcript") or request.form.get("text") or "").strip()
+        audio = request.files.get("audio")
+        if not transcript and audio is not None and audio.filename:
+            audio_bytes = audio.read()
+            mime = audio.mimetype or "audio/webm"
+            # 1) shared-key Gemini multimodal transcription
+            try:
+                gem = nlu.transcribe_and_analyze_audio_gemini(audio_bytes, mime, language)
+            except Exception:
+                gem = None
+            if gem and gem.get("transcript"):
+                transcript = str(gem["transcript"]).strip()
+            else:
+                # 2) optional external voice-service
+                try:
+                    audio.seek(0)
+                    nlu_voice, key_warning = call_voice_service_process_audio(audio, "START", language)
+                except Exception:
+                    nlu_voice, key_warning = None, "voice-service unreachable"
+                if nlu_voice:
+                    transcript = str(nlu_voice.get("transcript") or nlu_voice.get("text") or "").strip()
+            if not transcript:
+                key_warning = key_warning or "Could not transcribe audio; type your message or set a Gemini key."
+
+    if not transcript:
+        return jsonify({
+            "success": True, "intent": "UNCLEAR",
+            "response": "Sorry, I couldn't hear that clearly. Please repeat or type your message.",
+            "action": {"type": "NONE", "target": None}, "requires_confirmation": False,
+            "transcript": "", "key_warning": key_warning or "no transcript",
+            "session_id": session_id,
+        }), 200
+
+    try:
+        result = assistant_service.handle_message(transcript, language=language, context=context)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"success": False, "intent": "UNCLEAR",
+                        "response": "Sorry, I had trouble processing that.",
+                        "action": {"type": "NONE", "target": None},
+                        "key_warning": exc.__class__.__name__}), 200
+
+    result["transcript"] = transcript
+    result["session_id"] = session_id
+    if key_warning and not result.get("key_warning"):
+        result["key_warning"] = key_warning
+    return jsonify(result), 200
+
+
+@app.route("/api/assistant/knowledge", methods=["GET"])
+def assistant_knowledge():
+    """Grounded website knowledge + registered navigation targets."""
+    _, nav_registry, website_knowledge, _ = _assistant_modules()
+    return jsonify({
+        "knowledge": website_knowledge.knowledge_overview(),
+        "navigation": nav_registry.list_targets(),
+    }), 200
+
+
+@app.route("/api/assistant/health", methods=["GET"])
+def assistant_health():
+    """Assistant + safe Gemini key-manager status. NEVER exposes key values."""
+    _, _, _, get_gemini_manager = _assistant_modules()
+    try:
+        status = get_gemini_manager().status()
+    except Exception:
+        status = {"configured_keys": 0, "available_keys": 0, "error": "manager unavailable"}
+    try:
+        _, _, website_knowledge, _ = _assistant_modules()
+        kb_ok = bool(website_knowledge.knowledge_overview())
+    except Exception:
+        kb_ok = False
+    return jsonify({
+        "status": "ok",
+        "service": "assistant",
+        "knowledge_loaded": kb_ok,
+        "gemini": status,
+    }), 200

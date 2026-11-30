@@ -181,3 +181,39 @@ export async function updateComplaintStatus(referenceId, status) {
   })
   return parseJson(res)
 }
+
+// ---------------- AI website assistant ----------------
+
+export async function assistantMessage({ message, language = 'auto', context = {} }) {
+  const res = await fetch(`${API_BASE}/api/assistant/message`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ message, language, context }),
+  })
+  return parseJson(res)
+}
+
+export async function assistantVoice({ sessionId, language = 'auto', audioBlob, transcript, context = {} }) {
+  const formData = new FormData()
+  if (sessionId) formData.append('session_id', sessionId)
+  formData.append('language', language)
+  formData.append('context', JSON.stringify(context || {}))
+  if (transcript) formData.append('transcript', transcript)
+  if (audioBlob) formData.append('audio', audioBlob, 'assistant.webm')
+  const res = await fetch(`${API_BASE}/api/assistant/voice`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: formData,
+  })
+  return parseJson(res)
+}
+
+export async function assistantKnowledge() {
+  const res = await fetch(`${API_BASE}/api/assistant/knowledge`, { headers: authHeaders() })
+  return parseJson(res)
+}
+
+export async function assistantHealth() {
+  const res = await fetch(`${API_BASE}/api/assistant/health`, { headers: authHeaders() })
+  return parseJson(res)
+}

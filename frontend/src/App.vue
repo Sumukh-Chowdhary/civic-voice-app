@@ -15,6 +15,24 @@
       @navigate="navigateTo"
     />
 
+    <!-- Public Help (grounded FAQ) -->
+    <main v-else-if="currentView === 'help'" class="main-container">
+      <section id="help-view" class="home-view">
+        <h1 class="home-welcome">Help</h1>
+        <p class="home-sub">Everything CivicVoice can actually do.</p>
+        <div class="my-recent-card">
+          <ul class="help-list">
+            <li><strong>Report a civic complaint</strong> — voice-guided or manual; confirm before submitting.</li>
+            <li><strong>Categories</strong> — Garbage Collection, Blocked Drainage, Damaged Road, Broken Streetlight, Water Supply, Other.</li>
+            <li><strong>Track</strong> — My Complaints / All Active Complaints / status / reference id.</li>
+            <li><strong>Languages</strong> — English, Telugu, Hindi, Tenglish, Hinglish.</li>
+            <li><strong>No documents required</strong> in this demo prototype.</li>
+          </ul>
+          <button type="button" class="btn-raise" @click="navigateTo('login')">Log in</button>
+        </div>
+      </section>
+    </main>
+
     <AuthPage
       v-else-if="!currentUser"
       :mode="currentView === 'register' ? 'register' : 'login'"
@@ -68,7 +86,7 @@
               </span>
             </div>
 
-            <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
+            <button id="btn-raise-complaint" type="button" class="btn-raise" @click="openRaiseModal('choose')">
               {{ t(displayLang, 'raiseComplaint') }}
             </button>
           </div>
@@ -173,6 +191,18 @@
       @save="saveGlobalSettings"
     />
 
+    <FloatingAssistant
+      :language="preferredLang"
+      :speak-fn="handleSpeak"
+      :stop-speak-fn="stopPlayback"
+      :navigate="navigateTo"
+      :open-form="(opts) => openRaiseModal('voice')"
+      :open-settings="() => openSettingsModal(false)"
+      @navigate="navigateTo"
+      @open-form="() => openRaiseModal('voice')"
+      @open-settings="() => openSettingsModal(false)"
+    />
+
     <SiteFooter :user="currentUser" @navigate="navigateTo" />
   </div>
 </template>
@@ -197,6 +227,9 @@ import RaiseComplaintModal from './components/RaiseComplaintModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import { matchVoiceCommand } from './voiceCommands'
 import { t } from './i18n'
+import FloatingAssistant from './components/FloatingAssistant.vue'
+import { validateTarget } from './NavigationRegistry'
+import { setRoute } from './WebsiteContext'
 
 const PROTECTED_VIEWS = new Set(['home', 'my-complaints', 'all-complaints'])
 
@@ -406,6 +439,9 @@ async function loadMyComplaints() {
 }
 
 function navigateTo(view) {
+  // Registered-navigation guard: only known internal targets; never arbitrary URLs.
+  const registered = validateTarget(view)
+  if (registered) view = registered.view
   if (PROTECTED_VIEWS.has(view) && !currentUser.value) {
     authNotice.value = 'Please log in or register to access CivicVoice.'
     currentView.value = 'login'
@@ -420,10 +456,16 @@ function navigateTo(view) {
     authNotice.value = ''
   }
   currentView.value = view
+  setRoute(view, PAGE_TITLES[view] || view, PAGE_TITLES[view] || view)
   if (view === 'home') {
     loadMyComplaints()
   }
   window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+const PAGE_TITLES = {
+  landing: 'Landing', login: 'Login', register: 'Register', home: 'Home',
+  'my-complaints': 'My Complaints', 'all-complaints': 'All Active Complaints', help: 'Help',
 }
 
 function onAuthenticated(user, isNewRegistration = false) {
