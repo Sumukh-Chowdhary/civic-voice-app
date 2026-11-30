@@ -91,7 +91,6 @@
               {{ t(displayLang, 'commandsBtn') }}
             </button>
 
-            <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
             <button id="btn-raise-complaint" type="button" class="btn-raise" @click="openRaiseModal('choose')">
               {{ t(displayLang, 'raiseComplaint') }}
             </button>
@@ -260,7 +259,6 @@
       @save="saveGlobalSettings"
     />
 
-    <SiteFooter :user="currentUser" :display-lang="displayLang" @navigate="navigateTo" />
     <FloatingAssistant
       :language="preferredLang"
       :speak-fn="handleSpeak"
@@ -273,7 +271,7 @@
       @open-settings="() => openSettingsModal(false)"
     />
 
-    <SiteFooter :user="currentUser" @navigate="navigateTo" />
+    <SiteFooter :user="currentUser" :display-lang="displayLang" @navigate="navigateTo" />
   </div>
 </template>
 
@@ -297,8 +295,6 @@ import RaiseComplaintModal from './components/RaiseComplaintModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import { COMMAND_LIBRARY, matchVoiceCommand } from './voiceCommands'
 import { t, tStatus } from './i18n'
-import { matchVoiceCommand } from './voiceCommands'
-import { t } from './i18n'
 import FloatingAssistant from './components/FloatingAssistant.vue'
 import { validateTarget } from './NavigationRegistry'
 import { setRoute } from './WebsiteContext'
