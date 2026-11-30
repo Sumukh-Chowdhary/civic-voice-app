@@ -10,7 +10,7 @@
             <span v-else-if="mode === 'manual'" class="mode-badge manual">Manual Form</span>
           </div>
           <p v-if="mode === 'voice'" class="modal-sub">
-            Prompt reads aloud → mic starts automatically → pauses 3.5s after speaking to auto-fill &amp; advance.
+            Prompt reads aloud → mic starts immediately → pauses 1.8s after speaking to auto-fill &amp; advance.
           </p>
           <p v-else-if="mode === 'manual'" class="modal-sub">
             Fill in the details below and review before submitting.
@@ -264,8 +264,7 @@
           <div class="dock-left">
             <span class="dock-target">
               <template v-if="isSpeakingPrompt">Reading prompt for <strong>{{ fieldLabel(activeField) }}</strong>...</template>
-              <template v-else-if="micCountdown">Starting mic in 1.5s for <strong>{{ fieldLabel(activeField) }}</strong>...</template>
-              <template v-else-if="isListening">Listening for <strong>{{ fieldLabel(activeField) }}</strong> (auto-advances after 3.5s pause)</template>
+              <template v-else-if="isListening">Listening for <strong>{{ fieldLabel(activeField) }}</strong> (auto-advances after 1.8s pause)</template>
               <template v-else-if="isProcessing">Filling field...</template>
               <template v-else>Active field: <strong>{{ fieldLabel(activeField) }}</strong></template>
             </span>
@@ -509,6 +508,7 @@ const form = reactive({
 })
 
 let speechRec = null
+let confirmRec = null
 let capturedText = ''
 let autoMicTimer = null
 let silenceTimer = null
@@ -585,14 +585,7 @@ async function speakFieldAndListen(field, autoStartMic = true) {
     return
   }
 
-  micCountdown.value = true
-  autoMicTimer = setTimeout(() => {
-    autoMicTimer = null
-    micCountdown.value = false
-    if (myToken === flowToken && mode.value === 'voice' && !showConfirmPopup.value) {
-      startMic()
-    }
-  }, 1500)
+  startMic()
 }
 
 function enterVoiceMode() {
@@ -691,7 +684,7 @@ function scheduleSilenceAutoSubmit() {
     if (isListening.value && capturedText.trim()) {
       stopMic(true)
     }
-  }, 3500)
+  }, 1800)
 }
 
 function startMic() {
@@ -883,6 +876,7 @@ function stopMic(shouldProcess = true) {
 
 async function processCapturedSpeech() {
   const spoken = capturedText.trim()
+  capturedText = ''
   liveTranscript.value = ''
   if (!spoken) return
 
@@ -900,6 +894,7 @@ async function processCapturedSpeech() {
     }
 
     const cur = activeField.value
+    const spokenNorm = spoken.toLowerCase()
 
     if (cur === 'issue') {
       if (!extracted.issue_valid) {
@@ -912,22 +907,39 @@ async function processCapturedSpeech() {
       form.issueText = spoken
       form.category = extracted.category
       form.department = extracted.department || 'General Civic Cell'
-      if (extracted.location_valid && extracted.location && !form.location) {
+      if (
+        extracted.location_valid &&
+        extracted.location &&
+        extracted.location.toLowerCase() !== spokenNorm &&
+        !form.location
+      ) {
         form.location = extracted.location
       }
-      if (extracted.duration_valid && extracted.duration && !form.duration) {
+      if (
+        extracted.duration_valid &&
+        extracted.duration &&
+        extracted.duration.toLowerCase() !== spokenNorm &&
+        extracted.duration !== form.location &&
+        !form.duration
+      ) {
         form.duration = extracted.duration
       }
     } else if (cur === 'location') {
-      if (!extracted.location_valid) {
+      if (!extracted.location_valid || extracted.location === form.issueText) {
         isProcessing.value = false
-        errorMsg.value = extracted.location_error
-        await props.speakFn({ text: extracted.location_error, language: selectedLang.value })
+        errorMsg.value = extracted.location_error || 'Please give a specific location.'
+        await props.speakFn({ text: errorMsg.value, language: selectedLang.value })
         if (mode.value === 'voice' && !showConfirmPopup.value) startMic()
         return
       }
       form.location = extracted.location
-      if (extracted.duration_valid && extracted.duration && !form.duration) {
+      if (
+        extracted.duration_valid &&
+        extracted.duration &&
+        extracted.duration.toLowerCase() !== spokenNorm &&
+        extracted.duration !== form.location &&
+        !form.duration
+      ) {
         form.duration = extracted.duration
       }
     } else if (cur === 'duration') {
@@ -980,16 +992,29 @@ async function readComplaintAloud(listenAfter = false) {
   }
 }
 
+function stopConfirmVoiceListener() {
+  listeningConfirm.value = false
+  if (confirmRec) {
+    try {
+      confirmRec.stop()
+    } catch {
+      // ignore
+    }
+    confirmRec = null
+  }
+}
+
 function startConfirmVoiceListener() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!SpeechRec || !showConfirmPopup.value) return
+  stopConfirmVoiceListener()
   try {
-    const rec = new SpeechRec()
-    rec.continuous = false
-    rec.interimResults = false
-    rec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
+    confirmRec = new SpeechRec()
+    confirmRec.continuous = false
+    confirmRec.interimResults = false
+    confirmRec.lang = selectedLang.value === 'te' ? 'te-IN' : 'en-IN'
     listeningConfirm.value = true
-    rec.onresult = (e) => {
+    confirmRec.onresult = (e) => {
       const spoken = (e.results?.[0]?.[0]?.transcript || '').toLowerCase()
       listeningConfirm.value = false
       if (!showConfirmPopup.value) return
@@ -1012,19 +1037,33 @@ function startConfirmVoiceListener() {
         editFromConfirm()
       }
     }
-    rec.onerror = () => { listeningConfirm.value = false }
-    rec.onend = () => { listeningConfirm.value = false }
-    rec.start()
+    confirmRec.onerror = () => { listeningConfirm.value = false }
+    confirmRec.onend = () => { listeningConfirm.value = false }
+    confirmRec.start()
   } catch {
     listeningConfirm.value = false
   }
 }
 
+const VAGUE_LOCS = new Set([
+  'home', 'my home', 'house', 'my house', 'street', 'my street', 'road',
+  'area', 'place', 'here', 'there', 'colony', 'ward', 'ఇల్లు', 'మా ఇల్లు',
+  'వీధి', 'రోడ్డు', 'ఇక్కడ', 'అక్కడ', 'కాలనీ',
+])
+
 function openConfirmPopup() {
   clearAutomationTimers()
   stopMic(false)
+  errorMsg.value = ''
   if (!canReview.value) {
     errorMsg.value = 'Please fill Issue, Location, and Since/Duration before reviewing.'
+    return
+  }
+  if (VAGUE_LOCS.has(form.location.trim().toLowerCase())) {
+    errorMsg.value =
+      selectedLang.value === 'te'
+        ? 'దయచేసి ఖచ్చితమైన వీధి పేరు, కాలనీ లేదా ల్యాండ్‌మార్క్ ఇవ్వండి.'
+        : "Please enter a specific street, colony, or landmark — not just 'home' or 'street'."
     return
   }
   if (!form.category) {
@@ -1036,12 +1075,14 @@ function openConfirmPopup() {
 }
 
 function editFromConfirm() {
-  listeningConfirm.value = false
+  stopConfirmVoiceListener()
   props.stopSpeakFn()
   showConfirmPopup.value = false
 }
 
 async function submitFinalComplaint() {
+  if (submitting.value) return
+  stopConfirmVoiceListener()
   submitting.value = true
   errorMsg.value = ''
   try {
@@ -1155,6 +1196,7 @@ onUnmounted(() => {
   window.removeEventListener('cv-assistant-fill-field', onAssistantFill)
   clearAutomationTimers()
   stopMic(false)
+  stopConfirmVoiceListener()
   props.stopSpeakFn()
 })
 </script>

@@ -6,6 +6,7 @@
       :display-lang="displayLang"
       @navigate="navigateTo"
       @open-settings="openSettingsModal(false)"
+      @open-commands="showCommandsModal = true"
       @logout="handleLogout"
     />
 
@@ -86,6 +87,11 @@
               </span>
             </div>
 
+            <button type="button" class="btn-commands" @click="showCommandsModal = true">
+              {{ t(displayLang, 'commandsBtn') }}
+            </button>
+
+            <button type="button" class="btn-raise" @click="openRaiseModal('choose')">
             <button id="btn-raise-complaint" type="button" class="btn-raise" @click="openRaiseModal('choose')">
               {{ t(displayLang, 'raiseComplaint') }}
             </button>
@@ -147,7 +153,7 @@
                 </div>
               </div>
               <span class="status-pill" :class="statusClass(item.status)">
-                {{ item.status }}
+                {{ tStatus(displayLang, item.status) }}
               </span>
             </article>
           </div>
@@ -159,10 +165,73 @@
         v-if="currentView === 'my-complaints' || currentView === 'all-complaints'"
         ref="trackerRef"
         :scope="currentView === 'my-complaints' ? 'mine' : 'active'"
+        :display-lang="displayLang"
         :initial-lang="preferredLang"
         :speak-fn="handleSpeak"
       />
     </main>
+
+    <!-- Integrated Multi-Language Voice & Manual Commands Directory Pop-up -->
+    <div v-if="currentUser && showCommandsModal" class="cmd-backdrop" role="dialog" aria-modal="true" @click.self="showCommandsModal = false">
+      <div class="cmd-modal">
+        <div class="cmd-head">
+          <div>
+            <h2>{{ t(displayLang, 'commandsTitle') }}</h2>
+            <p>{{ t(displayLang, 'commandsSub') }}</p>
+          </div>
+          <button type="button" class="btn-close-cmd" aria-label="Close commands" @click="showCommandsModal = false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="cmd-sections">
+          <!-- Section 1: Global Navigation & Settings (Clickable) -->
+          <div class="cmd-section-title">
+            {{ displayLang === 'te' ? '1. గ్లోబల్ యాక్షన్ కమాండ్స్ (క్లిక్ లేదా వాయిస్)' : '1. Global Actions (Speak or Click to Run)' }}
+          </div>
+          <div class="cmd-grid">
+            <button
+              v-for="cmd in COMMAND_LIBRARY"
+              :key="cmd.action"
+              type="button"
+              class="cmd-card"
+              @click="runManualCommand(cmd.action)"
+            >
+              <div class="cmd-card-title">{{ displayLang === 'te' ? cmd.teTitle : cmd.title }}</div>
+              <div class="cmd-card-desc">{{ displayLang === 'te' ? cmd.teDescription : cmd.description }}</div>
+              <div class="cmd-examples">
+                <span v-for="ex in cmd.examples" :key="ex" class="cmd-ex">{{ ex }}</span>
+              </div>
+            </button>
+          </div>
+
+          <!-- Section 2: Voice Form & Tracking Filters (Reference) -->
+          <div class="cmd-section-title">
+            {{ displayLang === 'te' ? '2. ఫారమ్ & ట్రాకింగ్ వాయిస్ ఫిల్టర్లు' : '2. Voice Form & Dynamic Tracking Filters' }}
+          </div>
+          <div class="cmd-ref-grid">
+            <div class="cmd-ref-card">
+              <strong>{{ displayLang === 'te' ? 'ఓపెన్ / క్లోజ్డ్ ఫిల్టర్' : 'Open & Closed Filters' }}</strong>
+              <span>EN: "Show open", "Show closed", "In progress"</span>
+              <span>TE: "ఓపెన్ చూపించు", "పరిష్కరించబడినవి", "పురోగతిలో"</span>
+            </div>
+            <div class="cmd-ref-card">
+              <strong>{{ displayLang === 'te' ? 'వర్గం ద్వారా ఫిల్టర్' : 'Category Voice Classification' }}</strong>
+              <span>EN: "Garbage", "Drainage", "Road", "Streetlight", "Water"</span>
+              <span>TE: "చెత్త", "డ్రైనేజీ", "రోడ్డు", "వీధి దీపం", "నీళ్లు"</span>
+            </div>
+            <div class="cmd-ref-card">
+              <strong>{{ displayLang === 'te' ? 'టికెట్ ఐడీ & నిర్ధారణ' : 'Ticket Lookup & Voice Confirm' }}</strong>
+              <span>EN: "0001", "Show all", "Yes" (submit), "Edit"</span>
+              <span>TE: "0001", "అన్నీ చూపించు", "అవును", "కాదు"</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Voice-Guided Smart Form / Manual Form Modal -->
     <RaiseComplaintModal
@@ -191,6 +260,7 @@
       @save="saveGlobalSettings"
     />
 
+    <SiteFooter :user="currentUser" :display-lang="displayLang" @navigate="navigateTo" />
     <FloatingAssistant
       :language="preferredLang"
       :speak-fn="handleSpeak"
@@ -225,6 +295,8 @@ import AuthPage from './components/AuthPage.vue'
 import ComplaintsTracker from './components/ComplaintsTracker.vue'
 import RaiseComplaintModal from './components/RaiseComplaintModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
+import { COMMAND_LIBRARY, matchVoiceCommand } from './voiceCommands'
+import { t, tStatus } from './i18n'
 import { matchVoiceCommand } from './voiceCommands'
 import { t } from './i18n'
 import FloatingAssistant from './components/FloatingAssistant.vue'
@@ -259,6 +331,7 @@ function loadLangPrefs() {
 
 const initialPrefs = loadLangPrefs()
 const showSettingsModal = ref(false)
+const showCommandsModal = ref(false)
 const onboardingSettings = ref(false)
 const displayLang = ref(initialPrefs.displayLang)
 const globalAlwaysPrefer = ref(initialPrefs.alwaysPrefer)
@@ -365,46 +438,78 @@ function stopGlobalCommandMic() {
   }
 }
 
+function runManualCommand(action) {
+  showCommandsModal.value = false
+  runCommandAction(action)
+}
+
 function executeGlobalVoiceCommand(spoken) {
   const match = matchVoiceCommand(spoken)
   if (!match) {
     globalFeedback.value = `Heard "${spoken}" — try saying "Raise complaint", "Status", "Settings", or "Set Telugu".`
     return
   }
+  runCommandAction(match.action)
+}
 
-  switch (match.action) {
+function runCommandAction(action) {
+  switch (action) {
     case 'open_settings':
-      showSettingsModal.value = true
-      globalFeedback.value = 'Opening Settings.'
-      handleSpeak({ text: 'Opening settings.', language: preferredLang.value })
+      openSettingsModal(false)
+      globalFeedback.value = displayLang.value === 'te' ? 'సెట్టింగ్స్ తెరుస్తోంది.' : 'Opening Settings.'
+      handleSpeak({ text: displayLang.value === 'te' ? 'సెట్టింగ్స్ తెరుస్తోంది.' : 'Opening settings.', language: displayLang.value })
       break
     case 'set_lang_telugu':
-      saveGlobalSettings({ alwaysPrefer: true, preferredLang: 'te' })
-      globalFeedback.value = 'Global language set to Telugu.'
-      handleSpeak({ text: 'భాష తెలుగుకు మార్చబడింది.', language: 'te' })
+      saveGlobalSettings({ displayLang: 'te', alwaysPrefer: true, preferredLang: 'te' })
+      globalFeedback.value = 'వెబ్‌సైట్ మరియు వాయిస్ తెలుగులోకి మార్చబడింది.'
+      handleSpeak({ text: 'వెబ్‌సైట్ మరియు వాయిస్ తెలుగులోకి మార్చబడింది.', language: 'te' })
       break
     case 'set_lang_english':
-      saveGlobalSettings({ alwaysPrefer: true, preferredLang: 'en' })
-      globalFeedback.value = 'Global language set to English.'
-      handleSpeak({ text: 'Language set to English.', language: 'en' })
+      saveGlobalSettings({ displayLang: 'en', alwaysPrefer: true, preferredLang: 'en' })
+      globalFeedback.value = 'Website and voice switched to English.'
+      handleSpeak({ text: 'Website and voice switched to English.', language: 'en' })
       break
     case 'raise_complaint':
-      globalFeedback.value = 'Opening Raise Complaint...'
+      globalFeedback.value = displayLang.value === 'te' ? 'ఫిర్యాదు ఫారమ్ తెరుస్తోంది...' : 'Opening Voice Complaint...'
       openRaiseModal('voice')
+      break
+    case 'raise_manual':
+      globalFeedback.value = displayLang.value === 'te' ? 'మాన్యువల్ ఫారమ్ తెరుస్తోంది...' : 'Opening Manual Form...'
+      openRaiseModal('manual')
       break
     case 'my_complaints':
       navigateTo('my-complaints')
-      globalFeedback.value = 'Showing your complaints.'
-      handleSpeak({ text: 'Showing your complaints.', language: preferredLang.value })
+      globalFeedback.value = displayLang.value === 'te' ? 'మీ ఫిర్యాదులు చూపిస్తోంది.' : 'Showing your complaints.'
+      handleSpeak({ text: displayLang.value === 'te' ? 'మీ ఫిర్యాదులు చూపిస్తోంది.' : 'Showing your complaints.', language: displayLang.value })
       break
     case 'all_complaints':
       navigateTo('all-complaints')
-      globalFeedback.value = 'Showing all active complaints.'
-      handleSpeak({ text: 'Showing all active complaints.', language: preferredLang.value })
+      globalFeedback.value = displayLang.value === 'te' ? 'అన్ని యాక్టివ్ ఫిర్యాదులు చూపిస్తోంది.' : 'Showing all active complaints.'
+      handleSpeak({ text: displayLang.value === 'te' ? 'అన్ని యాక్టివ్ ఫిర్యాదులు చూపిస్తోంది.' : 'Showing all active complaints.', language: displayLang.value })
+      break
+    case 'filter_open':
+      navigateTo('my-complaints')
+      nextTick(() => trackerRef.value?.setStatusFilter?.('Open'))
+      globalFeedback.value = displayLang.value === 'te' ? 'ఓపెన్ ఫిర్యాదులు చూపిస్తోంది.' : 'Showing open complaints.'
+      break
+    case 'filter_in_progress':
+      navigateTo('my-complaints')
+      nextTick(() => trackerRef.value?.setStatusFilter?.('In Progress'))
+      globalFeedback.value = displayLang.value === 'te' ? 'పురోగతిలో ఉన్న ఫిర్యాదులు.' : 'Filtered to In Progress complaints.'
+      break
+    case 'filter_resolved':
+      navigateTo('my-complaints')
+      nextTick(() => trackerRef.value?.setStatusFilter?.('Resolved'))
+      globalFeedback.value = displayLang.value === 'te' ? 'పరిష్కరించబడిన ఫిర్యాదులు.' : 'Filtered to Closed / Resolved complaints.'
+      break
+    case 'refresh_data':
+      loadMyComplaints()
+      trackerRef.value?.loadComplaints?.()
+      globalFeedback.value = displayLang.value === 'te' ? 'ఫిర్యాదులు రిఫ్రెష్ చేయబడ్డాయి.' : 'Complaints refreshed.'
       break
     case 'go_home':
       navigateTo('home')
-      globalFeedback.value = 'Going to Home.'
+      globalFeedback.value = displayLang.value === 'te' ? 'హోమ్ పేజీ.' : 'Going to Home.'
       break
     case 'logout':
       handleLogout()
@@ -480,6 +585,9 @@ function onAuthenticated(user, isNewRegistration = false) {
 }
 
 async function handleLogout() {
+  stopGlobalCommandMic()
+  showCommandsModal.value = false
+  showSettingsModal.value = false
   closeRaiseModal()
   await logoutUser()
   currentUser.value = null
@@ -675,6 +783,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  stopGlobalCommandMic()
   stopPlayback()
 })
 </script>
@@ -832,6 +941,176 @@ onUnmounted(() => {
   font-size: 1.15rem;
   color: inherit;
   cursor: pointer;
+}
+
+.btn-commands {
+  min-height: 50px;
+  padding: 0.7rem 1.25rem;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-medium);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-commands:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* Commands Directory Modal */
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 115;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.cmd-modal {
+  width: 100%;
+  max-width: 820px;
+  max-height: 86vh;
+  background: var(--bg-page);
+  border: 1px solid var(--border-light);
+  border-top: 4px solid var(--primary);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cmd-head {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-light);
+  padding: 1rem 1.35rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.cmd-head h2 {
+  font-size: 1.12rem;
+  font-weight: 700;
+}
+
+.cmd-head p {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.btn-close-cmd {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cmd-sections {
+  padding: 1rem 1.35rem 1.35rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.cmd-section-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}
+
+.cmd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.65rem;
+}
+
+.cmd-ref-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+
+.cmd-ref-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.cmd-ref-card strong {
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.cmd-card {
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 0.9rem 1rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.cmd-card:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  transform: translateY(-1px);
+}
+
+.cmd-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.cmd-card-desc {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.cmd-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.cmd-ex {
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--bg-muted);
+  color: var(--primary);
+  padding: 0.14rem 0.5rem;
+  border-radius: var(--radius-full);
 }
 
 .btn-raise {

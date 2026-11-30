@@ -63,8 +63,21 @@
         </button>
       </div>
 
-      <!-- Right Actions: Authenticated Profile Dropdown -->
-      <div v-else ref="profileWrapRef" class="profile-menu-wrap">
+      <!-- Right Actions: Authenticated Voice Guide + Profile Dropdown -->
+      <div v-else class="nav-right-group">
+        <button
+          type="button"
+          class="btn-voice-guide"
+          @click="$emit('open-commands')"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          </svg>
+          <span>{{ displayLang === 'te' ? 'వాయిస్ గైడ్' : 'Voice Guide' }}</span>
+        </button>
+
+        <div ref="profileWrapRef" class="profile-menu-wrap">
         <button
           type="button"
           class="profile-trigger"
@@ -98,6 +111,7 @@
           </button>
         </div>
       </div>
+      </div>
     </div>
   </header>
 </template>
@@ -112,7 +126,7 @@ const props = defineProps({
   displayLang: { type: String, default: 'en' },
 })
 
-const emit = defineEmits(['navigate', 'open-settings', 'logout'])
+const emit = defineEmits(['navigate', 'open-settings', 'open-commands', 'logout'])
 
 const menuOpen = ref(false)
 const profileWrapRef = ref(null)
@@ -274,7 +288,34 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
   transform: translateY(-1px);
 }
 
-/* Profile Dropdown */
+/* Voice Guide Special Pill & Profile Dropdown */
+.nav-right-group {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.btn-voice-guide {
+  min-height: 38px;
+  padding: 0.35rem 0.9rem;
+  border-radius: var(--radius-full);
+  border: 1.5px solid #fde68a;
+  background: linear-gradient(135deg, #fefce8 0%, #eff6ff 100%);
+  color: #1e40af;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-voice-guide:hover {
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
 .profile-menu-wrap {
   position: relative;
 }

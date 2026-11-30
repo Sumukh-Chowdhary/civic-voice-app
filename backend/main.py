@@ -1346,7 +1346,8 @@ _VAGUE_LOCATIONS = {
     "colony", "my colony", "our colony", "ward", "city", "town", "village",
     "yes", "no", "ok", "okay", "hello", "hi", "test", "testing",
     "ఇల్లు", "మా ఇల్లు", "నా ఇల్లు", "ఇంటి దగ్గర", "మా ఇంటి దగ్గర",
-    "వీధి", "మా వీధి", "రోడ్డు", "ఇక్కడ", "అక్కడ", "కాలనీ", "మా కాలనీ",
+    "వీధి", "మా వీధి", "వీధిలో", "రోడ్డు", "రోడ్డుపై", "రోడ్డులో", "దారిలో",
+    "ఇక్కడ", "అక్కడ", "కాలనీ", "మా కాలనీ", "బయట",
 }
 
 
@@ -1465,17 +1466,21 @@ def complaints_create_direct():
     )
     if not category:
         return jsonify({"error": "Please describe or select the civic issue."}), 400
-    if not location:
-        return jsonify({"error": "Please provide the location."}), 400
-    if not duration:
-        return jsonify({"error": "Please provide how long this issue has been happening."}), 400
+
+    loc_val, loc_valid, loc_error = validate_location_input(location, location, language)
+    if not loc_valid:
+        return jsonify({"error": loc_error}), 400
+
+    dur_val, dur_valid, dur_error = validate_duration_input(duration, extract_duration(duration), language)
+    if not dur_valid:
+        return jsonify({"error": dur_error}), 400
 
     department = db.CATEGORIES.get(category, db.CATEGORIES["Other"])
     complaint = db.create_complaint(
         category=category,
         department=department,
-        location=location,
-        duration=duration,
+        location=loc_val,
+        duration=dur_val,
         details=details,
         language=language,
         status="Submitted",

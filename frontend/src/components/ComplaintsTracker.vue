@@ -3,13 +3,13 @@
     <div class="tracker-header">
       <div>
         <h2 class="tracker-title">
-          {{ scope === 'mine' ? 'My Complaints' : 'All Active Complaints' }}
+          {{ scope === 'mine' ? t(displayLang, 'navMyComplaints') : t(displayLang, 'navAllActive') }}
         </h2>
         <p class="tracker-sub">
           {{
             scope === 'mine'
-              ? 'Track your submitted complaints, listen to status updates, or ask by voice.'
-              : 'All unresolved civic issues currently active.'
+              ? t(displayLang, 'trackerMineSub')
+              : t(displayLang, 'trackerActiveSub')
           }}
         </p>
       </div>
@@ -33,12 +33,12 @@
           </button>
         </div>
         <button class="btn-refresh" type="button" :disabled="loading" @click="loadComplaints">
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
+          {{ loading ? t(displayLang, 'refreshing') : t(displayLang, 'refresh') }}
         </button>
       </div>
     </div>
 
-    <!-- Search + Voice Status Mic + Filter Controls -->
+    <!-- Dynamic Search + Voice Filter Mic + Category Select -->
     <div class="controls-bar">
       <div class="search-box">
         <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -49,15 +49,15 @@
           v-model="searchQuery"
           type="search"
           class="search-input"
-          :placeholder="isListening ? 'Listening... say ticket ID, area, or status' : 'Search by ID (CIV-2026-0001), location, or tap mic to ask status...'"
+          :placeholder="isListening ? t(displayLang, 'searchListening') : t(displayLang, 'searchPlaceholder')"
           aria-label="Search complaints"
         />
         <button
           type="button"
           class="btn-voice-search"
           :class="{ active: isListening }"
-          :title="isListening ? 'Stop listening' : 'Ask complaint status by voice'"
-          aria-label="Ask complaint status by voice"
+          :title="isListening ? 'Stop listening' : 'Filter or ask status by voice'"
+          aria-label="Filter or ask status by voice"
           @click="toggleVoiceSearch"
         >
           <svg v-if="!isListening" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -71,18 +71,42 @@
         </button>
       </div>
 
+      <select v-model="categoryFilter" class="cat-select" aria-label="Filter by category">
+        <option value="All">{{ displayLang === 'te' ? 'అన్ని వర్గాలు' : 'All Categories' }}</option>
+        <option v-for="cat in CATEGORIES" :key="cat" :value="cat">{{ cat }}</option>
+      </select>
+
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="btn-clear-filters"
+        @click="clearFilters"
+      >
+        {{ displayLang === 'te' ? 'ఫిల్టర్లు క్లియర్' : 'Clear Filters' }}
+      </button>
+    </div>
+
+    <!-- Status Filter Pills (including Open & Closed/Resolved) -->
+    <div class="filter-row">
       <div class="filter-pills" role="group" aria-label="Filter by status">
         <button
-          v-for="status in ['All', ...STATUSES]"
+          v-for="status in FILTER_OPTIONS"
           :key="status"
           type="button"
           class="filter-pill"
           :class="{ active: statusFilter === status }"
           @click="statusFilter = status"
         >
-          {{ status }}
+          {{ statusLabel(status) }}
         </button>
       </div>
+      <span class="voice-hint-text">
+        {{
+          displayLang === 'te'
+            ? 'వాయిస్ ద్వారా: "ఓపెన్ చూపించు", "పరిష్కరించబడినవి", "చెత్త", "రోడ్డు", "0001"'
+            : 'Voice filters: "Show open", "Closed", "Garbage", "Road", "Water", "0001"'
+        }}
+      </span>
     </div>
 
     <div v-if="voiceReplyBanner" class="voice-reply-banner">
@@ -96,11 +120,11 @@
     </div>
 
     <div v-if="loading && complaints.length === 0" class="empty-state">
-      Loading complaints...
+      {{ t(displayLang, 'loadingComplaints') }}
     </div>
 
     <div v-else-if="filteredComplaints.length === 0" class="empty-state">
-      No complaints match your filter. Try clearing the search or raise a new complaint.
+      {{ t(displayLang, 'noMatch') }}
     </div>
 
     <div v-else class="complaints-grid">
@@ -128,7 +152,7 @@
               </svg>
             </button>
             <span class="status-badge" :class="statusClass(item.status)">
-              {{ item.status }}
+              {{ tStatus(displayLang, item.status) }}
             </span>
           </div>
         </div>
@@ -150,35 +174,35 @@
             }"
           >
             <div class="tl-dot" />
-            <span class="tl-label">{{ step }}</span>
+            <span class="tl-label">{{ tStatus(displayLang, step) }}</span>
           </div>
         </div>
 
         <div class="card-details">
           <div class="detail-row">
-            <span class="detail-label">Location:</span>
-            <span class="detail-val">{{ item.location || 'Not specified' }}</span>
+            <span class="detail-label">{{ t(displayLang, 'locationLbl') }}</span>
+            <span class="detail-val">{{ item.location || t(displayLang, 'notSpecified') }}</span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Since:</span>
-            <span class="detail-val">{{ item.duration || 'Not specified' }}</span>
+            <span class="detail-label">{{ t(displayLang, 'sinceLbl') }}</span>
+            <span class="detail-val">{{ item.duration || t(displayLang, 'notSpecified') }}</span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Details:</span>
-            <span class="detail-val">{{ item.details || 'None provided' }}</span>
+            <span class="detail-label">{{ t(displayLang, 'detailsLbl') }}</span>
+            <span class="detail-val">{{ item.details || t(displayLang, 'noneProvided') }}</span>
           </div>
         </div>
 
         <div class="card-footer">
           <span class="created-at">{{ formatDate(item.created_at) }}</span>
           <label class="status-updater">
-            <span class="updater-label">Update Status:</span>
+            <span class="updater-label">{{ t(displayLang, 'updateStatusLbl') }}</span>
             <select
               :value="item.status"
               :disabled="updatingId === item.reference_id"
               @change="onStatusChange(item.reference_id, $event.target.value)"
             >
-              <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+              <option v-for="s in STATUSES" :key="s" :value="s">{{ tStatus(displayLang, s) }}</option>
             </select>
           </label>
         </div>
@@ -190,23 +214,33 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchComplaints, updateComplaintStatus } from '../api'
+import { t, tStatus } from '../i18n'
 
 const props = defineProps({
-  scope: {
-    type: String,
-    default: 'mine',
-  },
-  initialLang: {
-    type: String,
-    default: 'en',
-  },
-  speakFn: {
-    type: Function,
-    default: null,
-  },
+  scope: { type: String, default: 'mine' },
+  displayLang: { type: String, default: 'en' },
+  initialLang: { type: String, default: 'en' },
+  speakFn: { type: Function, default: null },
 })
 
 const STATUSES = ['Submitted', 'Assigned', 'In Progress', 'Resolved']
+const FILTER_OPTIONS = ['All', 'Open', 'Submitted', 'Assigned', 'In Progress', 'Resolved']
+const CATEGORIES = [
+  'Garbage Collection',
+  'Blocked Drainage',
+  'Damaged Road',
+  'Broken Streetlight',
+  'Water Supply',
+  'Other',
+]
+
+const CATEGORY_VOICE_MAP = [
+  { cat: 'Garbage Collection', words: ['garbage', 'trash', 'waste', 'rubbish', 'kachra', 'chetha', 'chettha', 'చెత్త'] },
+  { cat: 'Blocked Drainage', words: ['drain', 'drainage', 'sewer', 'gutter', 'nala', 'డ్రైనేజీ', 'కాలువ', 'నాలా'] },
+  { cat: 'Damaged Road', words: ['road', 'pothole', 'potholes', 'guntha', 'రోడ్డు', 'గుంత'] },
+  { cat: 'Broken Streetlight', words: ['streetlight', 'street light', 'lamp', 'light', 'bulb', 'వీధి దీపం', 'దీపం', 'లైట్'] },
+  { cat: 'Water Supply', words: ['water', 'tap', 'pipe', 'supply', 'neellu', 'నీళ్లు', 'నీటి', 'నీరు'] },
+]
 
 const STATUS_TE = {
   Submitted: 'సమర్పించబడింది',
@@ -220,6 +254,7 @@ const loading = ref(false)
 const error = ref('')
 const searchQuery = ref('')
 const statusFilter = ref('All')
+const categoryFilter = ref('All')
 const updatingId = ref('')
 const voiceLang = ref(props.initialLang === 'te' ? 'te' : 'en')
 const isListening = ref(false)
@@ -227,10 +262,27 @@ const voiceReplyBanner = ref('')
 
 let speechRec = null
 
+const hasActiveFilters = computed(
+  () =>
+    statusFilter.value !== 'All' ||
+    categoryFilter.value !== 'All' ||
+    searchQuery.value.trim().length > 0,
+)
+
 const filteredComplaints = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return complaints.value.filter((item) => {
-    if (statusFilter.value !== 'All' && item.status !== statusFilter.value) {
+    if (statusFilter.value === 'Open' && item.status === 'Resolved') {
+      return false
+    }
+    if (
+      statusFilter.value !== 'All' &&
+      statusFilter.value !== 'Open' &&
+      item.status !== statusFilter.value
+    ) {
+      return false
+    }
+    if (categoryFilter.value !== 'All' && item.category !== categoryFilter.value) {
       return false
     }
     if (!q) return true
@@ -247,6 +299,19 @@ const filteredComplaints = computed(() => {
     return haystack.includes(q)
   })
 })
+
+function statusLabel(status) {
+  if (status === 'All') return t(props.displayLang, 'allFilter')
+  if (status === 'Open') return props.displayLang === 'te' ? 'ఓపెన్ (యాక్టివ్)' : 'Open'
+  return tStatus(props.displayLang, status)
+}
+
+function clearFilters() {
+  statusFilter.value = 'All'
+  categoryFilter.value = 'All'
+  searchQuery.value = ''
+  voiceReplyBanner.value = ''
+}
 
 function statusIndex(status) {
   const idx = STATUSES.indexOf(status)
@@ -292,19 +357,47 @@ function speakComplaintStatus(item) {
       ? `ఫిర్యాదు ${item.reference_id}, ${item.location || ''} వద్ద సమస్య, ప్రస్తుత స్థితి ${STATUS_TE[item.status] || item.status}.`
       : `Complaint ${item.reference_id} for ${item.category} at ${item.location || 'your area'} is currently ${item.status}, handled by ${item.department}.`
   voiceReplyBanner.value = text
-  if (props.speakFn) {
-    props.speakFn({ text, language: lang })
-  }
+  props.speakFn?.({ text, language: lang })
 }
 
 function handleSpokenQuery(spoken) {
-  const clean = spoken.trim()
-  if (!clean) return
+  const raw = spoken.trim()
+  if (!raw) return
+  if (complaints.value.length === 0) {
+    const emptyMsg =
+      voiceLang.value === 'te'
+        ? 'మీకు ఇంకా ఏ ఫిర్యాదులు లేవు.'
+        : 'You have no complaints yet.'
+    voiceReplyBanner.value = emptyMsg
+    props.speakFn?.({ text: emptyMsg, language: voiceLang.value })
+    return
+  }
+  const lower = raw.toLowerCase()
 
-  // Check if user spoke a 4-digit ticket suffix or CIV-2026-XXXX
-  const refMatch = clean.match(/(?:civ[- ]?2026[- ]?)?(\d{4})/i)
+  // 1. Reset / show all
+  if (
+    lower.includes('show all') ||
+    lower.includes('all complaints') ||
+    lower.includes('clear') ||
+    lower.includes('reset') ||
+    raw.includes('అన్నీ')
+  ) {
+    clearFilters()
+    const msg =
+      voiceLang.value === 'te'
+        ? `మొత్తం ${filteredComplaints.value.length} ఫిర్యాదులు చూపిస్తోంది.`
+        : `Showing all ${filteredComplaints.value.length} complaints.`
+    voiceReplyBanner.value = msg
+    props.speakFn?.({ text: msg, language: voiceLang.value })
+    return
+  }
+
+  // 2. Ticket reference ID lookup
+  const refMatch = raw.match(/(?:civ[- ]?2026[- ]?)?(\d{4})/i)
   if (refMatch) {
     const code = `CIV-2026-${refMatch[1]}`
+    statusFilter.value = 'All'
+    categoryFilter.value = 'All'
     searchQuery.value = code
     const found = complaints.value.find((c) => c.reference_id.toUpperCase() === code)
     if (found) {
@@ -313,15 +406,58 @@ function handleSpokenQuery(spoken) {
     }
   }
 
-  // Check if user asked for latest / status generally
-  const lower = clean.toLowerCase()
+  // 3. Dynamic Status + Category extraction (can combine both!)
+  let matchedStatus = null
   if (
-    lower.includes('latest') ||
-    lower.includes('last') ||
-    lower.includes('status') ||
-    clean.includes('స్థితి') ||
-    clean.includes('చివరి')
+    lower.includes('open') ||
+    lower.includes('pending') ||
+    lower.includes('unresolved') ||
+    lower.includes('active') ||
+    raw.includes('ఓపెన్') ||
+    raw.includes('పెండింగ్')
   ) {
+    matchedStatus = 'Open'
+  } else if (
+    lower.includes('closed') ||
+    lower.includes('resolved') ||
+    lower.includes('completed') ||
+    lower.includes('done') ||
+    raw.includes('పరిష్కరించబడిన') ||
+    raw.includes('పూర్తయిన')
+  ) {
+    matchedStatus = 'Resolved'
+  } else if (lower.includes('in progress') || lower.includes('working') || raw.includes('పురోగతిలో')) {
+    matchedStatus = 'In Progress'
+  } else if (lower.includes('assigned') || raw.includes('కేటాయించబడిన')) {
+    matchedStatus = 'Assigned'
+  } else if (lower.includes('submitted') || raw.includes('సమర్పించబడిన')) {
+    matchedStatus = 'Submitted'
+  }
+
+  let matchedCat = null
+  for (const entry of CATEGORY_VOICE_MAP) {
+    if (entry.words.some((w) => lower.includes(w) || raw.includes(w))) {
+      matchedCat = entry.cat
+      break
+    }
+  }
+
+  if (matchedStatus || matchedCat) {
+    statusFilter.value = matchedStatus || 'All'
+    categoryFilter.value = matchedCat || 'All'
+    searchQuery.value = ''
+    const count = filteredComplaints.value.length
+    const msg =
+      voiceLang.value === 'te'
+        ? `${count} ఫిర్యాదులు కనుగొనబడ్డాయి.`
+        : `Found ${count} ${matchedStatus ? matchedStatus.toLowerCase() + ' ' : ''}${matchedCat ? matchedCat + ' ' : ''}complaint${count === 1 ? '' : 's'}.`
+    voiceReplyBanner.value = msg
+    props.speakFn?.({ text: msg, language: voiceLang.value })
+    return
+  }
+
+  // 4. Latest status shortcut
+  if (lower.includes('latest') || lower.includes('last') || lower.includes('status') || raw.includes('స్థితి')) {
     const target = filteredComplaints.value[0] || complaints.value[0]
     if (target) {
       speakComplaintStatus(target)
@@ -329,19 +465,19 @@ function handleSpokenQuery(spoken) {
     }
   }
 
-  // Otherwise filter by keyword and announce match
-  searchQuery.value = clean
-  const firstMatch = filteredComplaints.value[0]
-  if (firstMatch) {
-    speakComplaintStatus(firstMatch)
-  } else {
-    const msg =
-      voiceLang.value === 'te'
-        ? `"${clean}" కు సంబంధించిన ఫిర్యాదులు ఏవీ దొరకలేదు.`
-        : `No complaints found matching "${clean}".`
-    voiceReplyBanner.value = msg
-    props.speakFn?.({ text: msg, language: voiceLang.value })
-  }
+  // 5. Fallback location/text search
+  searchQuery.value = raw
+  const count = filteredComplaints.value.length
+  const msg =
+    count > 0
+      ? voiceLang.value === 'te'
+        ? `"${raw}" కు ${count} ఫిర్యాదులు దొరికాయి.`
+        : `Found ${count} complaint${count === 1 ? '' : 's'} matching "${raw}".`
+      : voiceLang.value === 'te'
+        ? `"${raw}" కు సరిపోయే ఫిర్యాదులు లేవు.`
+        : `No complaints found matching "${raw}".`
+  voiceReplyBanner.value = msg
+  props.speakFn?.({ text: msg, language: voiceLang.value })
 }
 
 function toggleVoiceSearch() {
@@ -428,23 +564,33 @@ async function onStatusChange(referenceId, newStatus) {
 watch(
   () => props.scope,
   () => {
-    statusFilter.value = 'All'
-    voiceReplyBanner.value = ''
+    clearFilters()
     loadComplaints()
+  },
+)
+
+watch(
+  () => props.displayLang,
+  (newLang) => {
+    voiceLang.value = newLang === 'te' ? 'te' : 'en'
   },
 )
 
 onMounted(loadComplaints)
 onUnmounted(stopVoiceSearch)
 
-defineExpose({ loadComplaints })
+function setStatusFilter(status) {
+  statusFilter.value = status
+}
+
+defineExpose({ loadComplaints, setStatusFilter })
 </script>
 
 <style scoped>
 .tracker {
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
+  gap: 1rem;
 }
 
 .tracker-header {
@@ -523,9 +669,8 @@ defineExpose({ loadComplaints })
 .controls-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.65rem;
   align-items: center;
-  justify-content: space-between;
 }
 
 .search-box {
@@ -575,6 +720,38 @@ defineExpose({ loadComplaints })
   box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.2);
 }
 
+.cat-select {
+  min-height: 44px;
+  padding: 0.5rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-clear-filters {
+  min-height: 44px;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+}
+
 .filter-pills {
   display: flex;
   flex-wrap: wrap;
@@ -582,12 +759,12 @@ defineExpose({ loadComplaints })
 }
 
 .filter-pill {
-  min-height: 38px;
-  padding: 0.35rem 0.85rem;
+  min-height: 36px;
+  padding: 0.3rem 0.85rem;
   background: var(--bg-surface);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-full);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
@@ -597,6 +774,11 @@ defineExpose({ loadComplaints })
   background: var(--primary);
   border-color: var(--primary);
   color: #ffffff;
+}
+
+.voice-hint-text {
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
 .voice-reply-banner {
@@ -749,7 +931,6 @@ defineExpose({ loadComplaints })
   color: var(--text-muted);
 }
 
-/* 4-Step Visual Status Timeline */
 .status-timeline {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -762,7 +943,6 @@ defineExpose({ loadComplaints })
   flex-direction: column;
   align-items: center;
   gap: 0.25rem;
-  position: relative;
 }
 
 .tl-dot {

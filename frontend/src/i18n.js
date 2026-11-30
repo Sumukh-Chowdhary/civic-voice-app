@@ -11,6 +11,9 @@ export const UI_TEXT = {
     trySaying: 'Try saying:',
     voiceCommand: 'Voice Command',
     listening: 'Listening...',
+    commandsBtn: 'Commands',
+    commandsTitle: 'Voice & Quick Commands',
+    commandsSub: 'Speak any command using the Voice Command mic, or click any card below to run it.',
     raiseComplaint: 'Raise Complaint',
     statTotal: 'My Total Complaints',
     statActive: 'Active / In Progress',
@@ -20,6 +23,31 @@ export const UI_TEXT = {
     viewAll: 'View all →',
     loadingComplaints: 'Loading your complaints...',
     noComplaints: 'You have not raised any complaints yet. Click Raise Complaint above to get started.',
+    trackerMineSub: 'Track your submitted complaints, listen to status updates, or ask by voice.',
+    trackerActiveSub: 'All unresolved civic issues currently active.',
+    refresh: 'Refresh',
+    refreshing: 'Refreshing...',
+    searchPlaceholder: 'Search by ID (CIV-2026-0001), location, or tap mic to ask status...',
+    searchListening: 'Listening... say ticket ID, area, or status',
+    allFilter: 'All',
+    noMatch: 'No complaints match your filter. Try clearing the search or raise a new complaint.',
+    locationLbl: 'Location:',
+    sinceLbl: 'Since:',
+    detailsLbl: 'Details:',
+    notSpecified: 'Not specified',
+    noneProvided: 'None provided',
+    updateStatusLbl: 'Update Status:',
+    footerDesc: 'Voice-first civic complaint prototype for citizens in India. Speak naturally in Telugu, English, or Tenglish.',
+    footerPlatform: 'Platform',
+    footerLangs: 'Supported Languages',
+    footerBottomLeft: 'CivicVoice Prototype · Public Infrastructure & Civic Services',
+    footerBottomRight: 'Local SQLite Demo · No live government portal integration',
+    statusMap: {
+      Submitted: 'Submitted',
+      Assigned: 'Assigned',
+      'In Progress': 'In Progress',
+      Resolved: 'Resolved',
+    },
   },
   te: {
     navHome: 'హోమ్',
@@ -33,6 +61,9 @@ export const UI_TEXT = {
     trySaying: 'ఇలా చెప్పండి:',
     voiceCommand: 'వాయిస్ కమాండ్',
     listening: 'వింటోంది...',
+    commandsBtn: 'కమాండ్స్',
+    commandsTitle: 'వాయిస్ & త్వరిత కమాండ్స్',
+    commandsSub: 'వాయిస్ కమాండ్ మైక్ ద్వారా చెప్పండి లేదా కింది కార్డుపై నొక్కి అమలు చేయండి.',
     raiseComplaint: 'ఫిర్యాదు చేయండి',
     statTotal: 'నా మొత్తం ఫిర్యాదులు',
     statActive: 'యాక్టివ్ / పురోగతిలో',
@@ -42,10 +73,40 @@ export const UI_TEXT = {
     viewAll: 'అన్నీ చూడండి →',
     loadingComplaints: 'మీ ఫిర్యాదులు లోడ్ అవుతున్నాయి...',
     noComplaints: 'మీరు ఇంకా ఏ ఫిర్యాదు చేయలేదు. ప్రారంభించడానికి పైన "ఫిర్యాదు చేయండి" నొక్కండి.',
+    trackerMineSub: 'మీరు చేసిన ఫిర్యాదులను ట్రాక్ చేయండి, స్థితిని వినండి లేదా వాయిస్ ద్వారా అడగండి.',
+    trackerActiveSub: 'ప్రస్తుతం యాక్టివ్‌గా ఉన్న అన్ని పౌర సమస్యలు.',
+    refresh: 'రిఫ్రెష్',
+    refreshing: 'లోడ్ అవుతోంది...',
+    searchPlaceholder: 'ఐడీ (CIV-2026-0001), ప్రదేశం ద్వారా వెతకండి లేదా మైక్ నొక్కి అడగండి...',
+    searchListening: 'వింటోంది... టికెట్ ఐడీ, ప్రదేశం లేదా స్థితి చెప్పండి',
+    allFilter: 'అన్నీ',
+    noMatch: 'మీ వెతుకులాటకు సరిపోయే ఫిర్యాదులు లేవు.',
+    locationLbl: 'ప్రదేశం:',
+    sinceLbl: 'ఎప్పటి నుండి:',
+    detailsLbl: 'వివరాలు:',
+    notSpecified: 'పేర్కొనలేదు',
+    noneProvided: 'వివరాలు లేవు',
+    updateStatusLbl: 'స్థితి మార్చండి:',
+    footerDesc: 'భారతీయ పౌరుల కోసం వాయిస్-ఫస్ట్ పౌర ఫిర్యాదు ప్రోటోటైప్. తెలుగు, ఇంగ్లీష్ లేదా తెంగ్లిష్‌లో మాట్లాడండి.',
+    footerPlatform: 'ప్లాట్‌ఫారమ్',
+    footerLangs: 'భాషలు',
+    footerBottomLeft: 'CivicVoice ప్రోటోటైప్ · పౌర సేవలు',
+    footerBottomRight: 'స్థానిక SQLite డెమో',
+    statusMap: {
+      Submitted: 'సమర్పించబడింది',
+      Assigned: 'కేటాయించబడింది',
+      'In Progress': 'పురోగతిలో ఉంది',
+      Resolved: 'పరిష్కరించబడింది',
+    },
   },
 }
 
 export function t(lang, key) {
   const dict = UI_TEXT[lang === 'te' ? 'te' : 'en']
   return dict[key] || UI_TEXT.en[key] || key
+}
+
+export function tStatus(lang, status) {
+  const dict = UI_TEXT[lang === 'te' ? 'te' : 'en']
+  return dict.statusMap?.[status] || status
 }

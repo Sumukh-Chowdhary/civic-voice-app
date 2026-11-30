@@ -4,22 +4,28 @@
       <div class="footer-brand">
         <div class="footer-logo">CivicVoice</div>
         <p class="footer-desc">
-          Voice-first civic complaint prototype for citizens in India. Speak naturally in Telugu, English, or Tenglish.
+          {{ t(displayLang, 'footerDesc') }}
         </p>
       </div>
 
       <div class="footer-cols">
         <div class="footer-col">
-          <h4>Platform</h4>
-          <button type="button" class="footer-link" @click="$emit('navigate', user ? 'home' : 'landing')">Home</button>
-          <button v-if="user" type="button" class="footer-link" @click="$emit('navigate', 'my-complaints')">My Complaints</button>
-          <button v-if="user" type="button" class="footer-link" @click="$emit('navigate', 'all-complaints')">All Active Complaints</button>
+          <h4>{{ t(displayLang, 'footerPlatform') }}</h4>
+          <button type="button" class="footer-link" @click="$emit('navigate', user ? 'home' : 'landing')">
+            {{ t(displayLang, 'navHome') }}
+          </button>
+          <button v-if="user" type="button" class="footer-link" @click="$emit('navigate', 'my-complaints')">
+            {{ t(displayLang, 'navMyComplaints') }}
+          </button>
+          <button v-if="user" type="button" class="footer-link" @click="$emit('navigate', 'all-complaints')">
+            {{ t(displayLang, 'navAllActive') }}
+          </button>
           <button v-if="!user" type="button" class="footer-link" @click="$emit('navigate', 'login')">Citizen Login</button>
           <button v-if="!user" type="button" class="footer-link" @click="$emit('navigate', 'register')">Create Account</button>
         </div>
 
         <div class="footer-col">
-          <h4>Supported Languages</h4>
+          <h4>{{ t(displayLang, 'footerLangs') }}</h4>
           <span class="footer-item">తెలుగు (Telugu)</span>
           <span class="footer-item">English &amp; Tenglish</span>
         </div>
@@ -27,15 +33,18 @@
     </div>
 
     <div class="footer-bottom">
-      <span>CivicVoice Prototype · Public Infrastructure &amp; Civic Services</span>
-      <span>Local SQLite Demo · No live government portal integration</span>
+      <span>{{ t(displayLang, 'footerBottomLeft') }}</span>
+      <span>{{ t(displayLang, 'footerBottomRight') }}</span>
     </div>
   </footer>
 </template>
 
 <script setup>
+import { t } from '../i18n'
+
 defineProps({
   user: { type: Object, default: null },
+  displayLang: { type: String, default: 'en' },
 })
 defineEmits(['navigate'])
 </script>
