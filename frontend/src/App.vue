@@ -530,6 +530,46 @@ function stopPlayback() {
   }
 }
 
+function fallbackSpeechSynthesis(text, language = 'en') {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
+      resolve()
+      return
+    }
+    try {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(text)
+      const langTag = language === 'te' ? 'te-IN' : language === 'hi' ? 'hi-IN' : 'en-IN'
+      utterance.lang = langTag
+      utterance.rate = 1.0
+
+      const voices = window.speechSynthesis.getVoices?.() || []
+      const match =
+        voices.find((v) => v.lang?.toLowerCase() === langTag.toLowerCase()) ||
+        voices.find((v) => v.lang?.toLowerCase().startsWith(langTag.slice(0, 2).toLowerCase()))
+      if (match) {
+        utterance.voice = match
+      }
+
+      let done = false
+      const finish = () => {
+        if (!done) {
+          done = true
+          clearTimeout(safetyTimer)
+          resolve()
+        }
+      }
+      // Guard against browsers that occasionally drop onend
+      const safetyTimer = setTimeout(finish, Math.max(4000, text.length * 120))
+      utterance.onend = finish
+      utterance.onerror = finish
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      resolve()
+    }
+  })
+}
+
 function base64ToBlobUrl(b64) {
   const clean = b64.includes(',') ? b64.split(',')[1] : b64
   const binary = atob(clean)
