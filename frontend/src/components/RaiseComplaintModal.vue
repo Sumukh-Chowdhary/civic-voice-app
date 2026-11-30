@@ -71,8 +71,9 @@
         </div>
       </header>
 
+      <Transition name="stage-fade" mode="out-in">
       <!-- 1. LAUNCH SCREEN -->
-      <div v-if="mode === 'choose'" class="launch-stage">
+      <div v-if="mode === 'choose'" key="choose" class="launch-stage">
         <div class="launch-center">
           <div class="mic-halo-wrap large">
             <div class="mic-halo" />
@@ -103,7 +104,7 @@
       </div>
 
       <!-- 2. SUBMITTED TICKET VIEW -->
-      <div v-else-if="submittedComplaint" class="submitted-stage">
+      <div v-else-if="submittedComplaint" key="submitted" class="submitted-stage">
         <div class="submitted-card">
           <div class="submitted-badge">Ticket Submitted</div>
           <h3 class="submitted-ref">{{ submittedComplaint.reference_id }}</h3>
@@ -131,7 +132,7 @@
       </div>
 
       <!-- 3. HANDS-FREE VOICE-GUIDED SMART FORM -->
-      <div v-else-if="mode === 'voice'" class="voice-form-stage">
+      <div v-else-if="mode === 'voice'" key="voice" class="voice-form-stage">
         <div v-if="errorMsg" class="error-banner">
           <span>{{ errorMsg }}</span>
           <button type="button" class="notice-close" @click="errorMsg = ''">×</button>
@@ -259,16 +260,76 @@
           </div>
         </div>
 
-        <!-- Streamlined Single-Mic Status Dock -->
-        <div class="single-mic-dock">
-          <div class="dock-left">
-            <span class="dock-target">
-              <template v-if="isSpeakingPrompt">Reading prompt for <strong>{{ fieldLabel(activeField) }}</strong>...</template>
-              <template v-else-if="isListening">Listening for <strong>{{ fieldLabel(activeField) }}</strong> (auto-advances after 1.8s pause)</template>
-              <template v-else-if="isProcessing">Filling field...</template>
-              <template v-else>Active field: <strong>{{ fieldLabel(activeField) }}</strong></template>
+        <!-- Middle Live Phase Transition Bar: Prompt -> Mic -> Processing -->
+        <div class="phase-bridge" aria-live="polite">
+          <div class="pb-node" :class="{ active: isSpeakingPrompt, passed: isListening || isProcessing }">
+            <span class="pb-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
             </span>
+            <span class="pb-text">Prompt</span>
+          </div>
+
+          <div class="pb-line" :class="{ flowing: isSpeakingPrompt || isListening, filled: isListening || isProcessing }" />
+
+          <div class="pb-node" :class="{ active: isListening, passed: isProcessing }">
+            <span class="pb-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              </svg>
+            </span>
+            <span class="pb-text">Speak</span>
+          </div>
+
+          <div class="pb-line" :class="{ flowing: isProcessing, filled: isProcessing }" />
+
+          <div class="pb-node" :class="{ active: isProcessing }">
+            <span class="pb-icon" :class="{ spinning: isProcessing }">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+            </span>
+            <span class="pb-text">Processing</span>
+          </div>
+        </div>
+
+        <!-- Streamlined Single-Mic Status Dock with Speak/Submit Animations -->
+        <div
+          class="single-mic-dock"
+          :class="{
+            'is-speaking': isSpeakingPrompt,
+            'is-listening': isListening,
+            'is-submitting': isProcessing,
+          }"
+        >
+          <div v-if="isProcessing" class="dock-shimmer-bar" aria-hidden="true" />
+          <div class="dock-left">
+            <div class="dock-status-row">
+              <span v-if="isSpeakingPrompt" class="phase-pill speaking">
+                <span class="eq-bars blue" aria-hidden="true"><i /><i /><i /></span>
+                Reading prompt
+              </span>
+              <span v-else-if="isListening" class="phase-pill listening">
+                <span class="live-dot" aria-hidden="true" />
+                Speak now
+              </span>
+              <span v-else-if="isProcessing" class="phase-pill submitting">
+                <span class="spin-ring" aria-hidden="true" />
+                Submitting &amp; moving to next
+              </span>
+              <span v-else class="phase-pill idle">Ready</span>
+
+              <span class="dock-target">
+                <strong>{{ fieldLabel(activeField) }}</strong>
+              </span>
+            </div>
             <p v-if="liveTranscript" class="dock-live-text">"{{ liveTranscript }}"</p>
+            <div v-else-if="isListening" class="eq-bars amber" aria-hidden="true">
+              <i /><i /><i /><i /><i />
+            </div>
           </div>
 
           <div class="dock-controls">
@@ -315,7 +376,7 @@
       </div>
 
       <!-- 4. MANUAL FORM MODE (Zero mic overlap) -->
-      <form v-else-if="mode === 'manual'" class="manual-form-stage" @submit.prevent="openConfirmPopup">
+      <form v-else-if="mode === 'manual'" key="manual" class="manual-form-stage" @submit.prevent="openConfirmPopup">
         <div v-if="errorMsg" class="error-banner">
           <span>{{ errorMsg }}</span>
           <button type="button" class="notice-close" @click="errorMsg = ''">×</button>
@@ -380,8 +441,10 @@
           </button>
         </div>
       </form>
+      </Transition>
 
       <!-- 5. READ-ALOUD CONFIRMATION POP-UP -->
+      <Transition name="confirm-pop">
       <div v-if="showConfirmPopup" class="confirm-overlay" role="dialog" aria-modal="true">
         <div class="confirm-card">
           <div class="confirm-head">
@@ -421,6 +484,7 @@
           </div>
         </div>
       </div>
+      </Transition>
     </div>
   </div>
 </template>
@@ -1726,10 +1790,101 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-/* Single Mic Control Dock */
-.single-mic-dock {
+/* Middle Phase Bridge (Prompt -> Speak -> Processing) */
+.phase-bridge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.9rem;
   background: var(--bg-surface);
   border: 1px solid var(--border-light);
+  border-radius: 12px;
+}
+
+.pb-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.pb-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-muted);
+  border: 1.5px solid var(--border-medium);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.22s var(--ease-smooth);
+}
+
+.pb-node.passed {
+  color: var(--success);
+}
+
+.pb-node.passed .pb-icon {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.pb-node.active {
+  color: var(--primary);
+  transform: scale(1.04);
+}
+
+.pb-node.active .pb-icon {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+
+.pb-icon.spinning svg {
+  animation: spin-fast 0.8s linear infinite;
+}
+
+.pb-line {
+  flex: 1;
+  max-width: 90px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--border-light);
+  position: relative;
+  overflow: hidden;
+  transition: background-color 0.25s ease;
+}
+
+.pb-line.filled {
+  background: var(--primary-border);
+}
+
+.pb-line.flowing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, var(--primary), var(--gold), transparent);
+  animation: bridge-flow 1s infinite linear;
+}
+
+@keyframes bridge-flow {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(220%); }
+}
+
+/* Single Mic Control Dock & Phase Animations */
+.single-mic-dock {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-light);
   border-radius: 16px;
   padding: 0.9rem 1.2rem;
   display: flex;
@@ -1738,6 +1893,164 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 1rem;
   box-shadow: var(--shadow-sm);
+  transition: border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.single-mic-dock.is-speaking {
+  border-color: var(--primary-border);
+  background: #f8fbff;
+}
+
+.single-mic-dock.is-listening {
+  border-color: #fde68a;
+  background: #fffdf4;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
+}
+
+.single-mic-dock.is-submitting {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.dock-shimmer-bar {
+  position: absolute;
+  top: 0;
+  left: -40%;
+  width: 45%;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--primary), var(--gold), transparent);
+  animation: shimmer-slide 1.1s infinite ease-in-out;
+}
+
+@keyframes shimmer-slide {
+  0% { left: -45%; }
+  100% { left: 105%; }
+}
+
+.dock-status-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-full);
+}
+
+.phase-pill.speaking {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.phase-pill.listening {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.phase-pill.submitting {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.phase-pill.idle {
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #dc2626;
+  animation: pulse-dot 1s infinite ease-in-out;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(0.85); opacity: 0.7; }
+  50% { transform: scale(1.25); opacity: 1; }
+}
+
+.spin-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(30, 64, 175, 0.25);
+  border-top-color: #1e40af;
+  animation: spin-fast 0.7s linear infinite;
+}
+
+@keyframes spin-fast {
+  to { transform: rotate(360deg); }
+}
+
+.eq-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+  margin-top: 0.25rem;
+}
+
+.eq-bars.blue {
+  margin-top: 0;
+  height: 12px;
+}
+
+.eq-bars i {
+  display: block;
+  width: 3px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--gold);
+  animation: eq-bounce 0.65s infinite alternate ease-in-out;
+}
+
+.eq-bars.blue i {
+  background: var(--primary);
+}
+
+.eq-bars i:nth-child(2) { animation-delay: 0.15s; }
+.eq-bars i:nth-child(3) { animation-delay: 0.3s; }
+.eq-bars i:nth-child(4) { animation-delay: 0.1s; }
+.eq-bars i:nth-child(5) { animation-delay: 0.25s; }
+
+@keyframes eq-bounce {
+  from { height: 4px; }
+  to { height: 14px; }
+}
+
+/* Smooth Form & Popup Transitions */
+.stage-fade-enter-active,
+.stage-fade-leave-active {
+  transition: opacity 0.2s var(--ease-smooth), transform 0.2s var(--ease-smooth);
+}
+
+.stage-fade-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.stage-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.confirm-pop-enter-active,
+.confirm-pop-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s var(--ease-smooth);
+}
+
+.confirm-pop-enter-from,
+.confirm-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.97);
 }
 
 .dock-left {
