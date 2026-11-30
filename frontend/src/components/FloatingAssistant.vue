@@ -58,7 +58,7 @@
 
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { assistantMessage } from '../api'
+import { assistantMessage, assistantSpeak, fetchTtsAudio } from '../api'
 import { contextSnapshot, setConversationState, websiteContext } from '../WebsiteContext'
 import { highlightElement, validateTarget } from '../NavigationRegistry'
 import { COMPLAINT_FORM_ID } from '../FormAssistant'
@@ -116,9 +116,17 @@ function push(role, text, sources) {
 
 async function speak(text) {
   if (!speakReplies.value || !text) return
+  // Primary: backend natural voice (LLM/Gemini TTS -> edge-tts) in the user's language.
+  try {
+    const tts = await assistantSpeak({ text, language: asstLang.value }).catch(() => null)
+      || await fetchTtsAudio({ text, language: asstLang.value }).catch(() => null)
+    if (tts && tts.audio_base64) { await playBase64(tts.audio_base64); return }
+  } catch { /* fall back */ }
+  // App-level speaker (existing handleSpeak)
   try {
     if (props.speakFn) { await props.speakFn({ text, language: asstLang.value }); return }
-  } catch { /* fall back below */ }
+  } catch { /* fall back */ }
+  // Browser speech synthesis last resort
   try {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
@@ -129,8 +137,30 @@ async function speak(text) {
   } catch { /* noop */ }
 }
 
+let speakAudio = null
+let speakUrl = null
+function playBase64(b64) {
+  return new Promise((resolve) => {
+    try {
+      const clean = b64.includes(',') ? b64.split(',')[1] : b64
+      const binary = atob(clean)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+      if (speakUrl) { URL.revokeObjectURL(speakUrl); speakUrl = null }
+      speakUrl = URL.createObjectURL(new Blob([bytes]))  // no forced mime; browser sniffs
+      if (!speakAudio) speakAudio = new Audio()
+      speakAudio.volume = 1
+      speakAudio.src = speakUrl
+      speakAudio.onended = () => resolve()
+      speakAudio.onerror = () => resolve()
+      speakAudio.play().catch(() => resolve())
+    } catch { resolve() }
+  })
+}
+
 function repeatLast() { if (lastBotText) speak(lastBotText) }
 function stopSpeaking() {
+  try { if (speakAudio) { speakAudio.pause(); speakAudio.currentTime = 0 } } catch { /* noop */ }
   try { if (props.stopSpeakFn) props.stopSpeakFn() } catch { /* noop */ }
   try { if (typeof window !== 'undefined') window.speechSynthesis.cancel() } catch { /* noop */ }
 }

@@ -9,6 +9,15 @@ from services import navigation_registry as nav
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "t.db"))
+    # no real Gemini network in unit tests
+    for k in list(__import__("os").environ):
+        if k.startswith("GEMINI_API_KEY"):
+            monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    from services import assistant as _assistant
+    monkeypatch.setattr(_assistant, "_gemini", lambda: None)
+    import services.gemini_key_manager as _gkm
+    monkeypatch.setattr(_gkm, "_shared", None, raising=False)
     main.db.init_db()
     app = main.app
     app.config.update(TESTING=True)

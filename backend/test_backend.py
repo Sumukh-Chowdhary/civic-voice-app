@@ -77,8 +77,9 @@ def anon_client(tmp_path, monkeypatch):
     db.init_db()
     # No real network in tests; voice-service unreachable by default.
     monkeypatch.setattr(main.requests, "post", offline_post)
-    # Disable real in-process edge-tts network in unit tests.
+    # Disable real in-process TTS network in unit tests.
     monkeypatch.setattr(main, "_synthesize_edge_tts_base64", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_synthesize_gemini_tts_base64", lambda *a, **k: None)
     app = main.app
     app.config.update(TESTING=True)
     return app.test_client()

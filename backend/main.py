@@ -605,14 +605,98 @@ def _synthesize_edge_tts_base64(text, language):
     return None
 
 
+def _pcm_to_wav(pcm, rate=24000, channels=1, sampwidth=2):
+    import io as _io
+    import wave
+    buf = _io.BytesIO()
+    w = wave.open(buf, "wb")
+    w.setnchannels(channels); w.setsampwidth(sampwidth); w.setframerate(rate)
+    w.writeframes(pcm); w.close()
+    return buf.getvalue()
+
+
+def _synthesize_gemini_tts_base64(text, language):
+    """Natural human-like voice via Gemini TTS through the shared key manager.
+
+    Returns base64 WAV, or None on any failure (caller falls back to edge-tts).
+    """
+    if os.getenv("GEMINI_TTS_ENABLED", "true").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    try:
+        from services.gemini_key_manager import get_gemini_manager  # type: ignore
+    except Exception:
+        try:
+            from backend.services.gemini_key_manager import get_gemini_manager  # type: ignore
+        except Exception:
+            return None
+    try:
+        mgr = get_gemini_manager()
+    except Exception:
+        return None
+    if mgr is None or mgr.configured_keys == 0:
+        return None
+    try:
+        from google.genai import types
+        lang = (language or "en")[:2].lower()
+        # natural voice name; per-language override
+        default_voice = {"te": "Kore", "hi": "Kore", "en": "Kore"}.get(lang, "Kore")
+        voice_name = os.getenv("GEMINI_TTS_VOICE", default_voice).strip() or default_voice
+        model_name = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
+        speech_config = types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+            )
+        )
+        resp = mgr.generate_raw(
+            model=model_name,
+            contents=[text],
+            temperature=0.0,
+            response_modalities=["AUDIO"],
+            speech_config=speech_config,
+            api_version="v1beta",
+            retry_max=1,
+        )
+        # extract inline audio
+        data = None; rate = 24000
+        for cand in getattr(resp, "candidates", []) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", []) or []:
+                inline = getattr(part, "inline_data", None) or getattr(part, "inlineData", None)
+                if inline is not None and getattr(inline, "data", None):
+                    data = inline.data
+                    mime = getattr(inline, "mime_type", "") or getattr(inline, "mimeType", "") or ""
+                    if "rate=" in mime:
+                        try: rate = int(mime.split("rate=")[1].split(";")[0])
+                        except (ValueError, IndexError): pass
+                    break
+        if not data:
+            return None
+        if isinstance(data, str):
+            import base64 as _b64
+            data = _b64.b64decode(data)
+        # If already-encoded wav/mp3, pass through; else wrap raw PCM in WAV.
+        if data[:4] == b"RIFF" or data[:3] == b"ID3":
+            audio = data
+        else:
+            audio = _pcm_to_wav(data, rate=rate)
+        return base64.b64encode(audio).decode("ascii")
+    except Exception:
+        return None
+
+
 def call_voice_service_speak(text, language):
-    """Generate spoken audio base64 via in-process edge-tts, or external VOICE_SERVICE_URL."""
+    """Generate spoken audio base64: Gemini TTS (natural) -> edge-tts -> external voice-service."""
     if not text or not text.strip():
         return None
 
     vs_url = _voice_service_url()
-    # Skip network edge-tts in unit tests where VOICE_SERVICE_URL is mocked to .test
+    # Skip network in-process TTS in unit tests where VOICE_SERVICE_URL is mocked to .test
     if not vs_url.endswith(".test"):
+        # 1) LLM voice: Gemini TTS via shared key manager (natural human speech)
+        gtts = _synthesize_gemini_tts_base64(text, language)
+        if gtts:
+            return gtts
+        # 2) in-process edge-tts neural voice
         in_proc = _synthesize_edge_tts_base64(text, language)
         if in_proc:
             return in_proc
@@ -1645,3 +1729,22 @@ def assistant_health():
         "knowledge_loaded": kb_ok,
         "gemini": status,
     }), 200
+
+
+@app.route("/api/assistant/speak", methods=["POST"])
+def assistant_speak():
+    """Natural human-like spoken output for the assistant (public; no user data).
+
+    Routes through the shared Gemini key manager (Gemini TTS) with edge-tts
+    fallback. Gemini keys stay server-side. `audio_base64` is nullable.
+    """
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    language = str(payload.get("language") or "en").strip() or "en"
+    if not text:
+        return jsonify({"error": "text is required"}), 400
+    try:
+        audio_b64 = call_voice_service_speak(text, language)
+    except Exception:
+        audio_b64 = None
+    return jsonify({"audio_base64": audio_b64, "language": language}), 200

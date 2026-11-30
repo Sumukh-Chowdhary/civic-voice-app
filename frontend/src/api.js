@@ -217,3 +217,12 @@ export async function assistantHealth() {
   const res = await fetch(`${API_BASE}/api/assistant/health`, { headers: authHeaders() })
   return parseJson(res)
 }
+
+export async function assistantSpeak({ text, language = 'en' }) {
+  const res = await fetch(`${API_BASE}/api/assistant/speak`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ text, language }),
+  })
+  return parseJson(res)
+}

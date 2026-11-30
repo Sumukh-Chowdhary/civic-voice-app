@@ -385,16 +385,22 @@ class GeminiKeyManager:
 
     # ---------------- client ----------------
 
-    def _client_for(self, key: str) -> Any:
+    def _client_for(self, key: str, api_version: Optional[str] = None) -> Any:
         if self._client_factory is not None:
             return self._client_factory(key)
         if not GENAI_AVAILABLE:  # pragma: no cover
             raise GeminiUnavailableError("google-genai SDK is not installed")
-        # request timeout passed where supported
+        # request timeout + optional API version (e.g. v1beta for Gemini TTS)
         try:
-            http_options = types.HttpOptions(timeout=int(self.request_timeout * 1000))
+            kwargs = {"timeout": int(self.request_timeout * 1000)}
+            kwargs["api_version"] = api_version or "v1beta"   # v1beta enables JSON mode + TTS
+            http_options = types.HttpOptions(**kwargs)
             return genai.Client(api_key=key, http_options=http_options)
         except Exception:
+            try:
+                return genai.Client(api_key=key, http_options=types.HttpOptions(api_version=api_version or "v1beta"))
+            except Exception:
+                pass
             return genai.Client(api_key=key)
 
     # ---------------- main call ----------------
@@ -487,6 +493,63 @@ class GeminiKeyManager:
             f"keys_configured={len(self._states)} tried={len(set(tried_keys))} "
             f"recent_categories={cats} last_error={classify_error(last_exc) if last_exc else 'none'}"
         ) from last_exc
+
+
+    def generate_raw(
+        self,
+        contents: Any,
+        system_instruction: Optional[str] = None,
+        temperature: float = 0.2,
+        model: Optional[str] = None,
+        response_modalities: Optional[List[str]] = None,
+        speech_config: Any = None,
+        extra_config: Optional[Dict[str, Any]] = None,
+        api_version: Optional[str] = None,
+        retry_max: Optional[int] = None,
+    ) -> Any:
+        """Like generate_content but returns the raw SDK response object
+        (needed for TTS audio inline_data). Same failover/retry/safety."""
+        if not self._states:
+            raise GeminiUnavailableError("No Gemini API key configured.")
+        model_name = model or self.model
+        attempts = retry_max if retry_max is not None else self.retry_max
+        attempts = max(1, attempts)
+        last_exc: Optional[Exception] = None
+        for attempt in range(attempts):
+            index = self._acquire_key()
+            if index is None:
+                break
+            key = self._states[index].key
+            try:
+                client = self._client_for(key, api_version=api_version)
+                config_kwargs: Dict[str, Any] = {"temperature": temperature}
+                if system_instruction:
+                    config_kwargs["system_instruction"] = system_instruction
+                if response_modalities:
+                    config_kwargs["response_modalities"] = response_modalities
+                if speech_config is not None:
+                    config_kwargs["speech_config"] = speech_config
+                if extra_config:
+                    config_kwargs.update(extra_config)
+                config = types.GenerateContentConfig(**config_kwargs) if types else config_kwargs
+                resp = client.models.generate_content(model=model_name, contents=contents, config=config)
+                self._mark_success(index); self._advance_rotation(index)
+                return resp
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                category = classify_error(exc)
+                self._advance_rotation(index)
+                if category in (INVALID_REQUEST, UNSUPPORTED_MODEL):
+                    self._mark_failure(index, category, cooldown=0.0)
+                    raise GeminiRequestError(f"Gemini request rejected ({category}); not retried.") from exc
+                if category in KEY_SPECIFIC_DISABLE:
+                    self._mark_failure(index, category, cooldown=0.0)
+                else:
+                    self._mark_failure(index, category, cooldown=self.cooldown_seconds)
+                if attempt < attempts - 1:
+                    self._sleep(self._backoff(attempt)); continue
+                break
+        raise GeminiUnavailableError("All configured Gemini keys unavailable / retries exhausted.") from last_exc
 
 
 # --------------------------------------------------------------------------
