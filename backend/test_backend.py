@@ -677,3 +677,16 @@ def test_telugu_flow_and_direct_form_apis(client):
     created = direct.get_json()["complaint"]
     assert created["reference_id"].startswith("CIV-2026-")
     assert created["department"] == "Municipal Water Works"
+
+    # Direct form rejects vague location / invalid duration
+    bad_direct_loc = client.post(
+        "/api/complaints/direct",
+        json={"category": "Water Supply", "location": "my home", "duration": "3 days"},
+    )
+    assert bad_direct_loc.status_code == 400
+
+    bad_direct_dur = client.post(
+        "/api/complaints/direct",
+        json={"category": "Water Supply", "location": "MG Road", "duration": "random"},
+    )
+    assert bad_direct_dur.status_code == 400
